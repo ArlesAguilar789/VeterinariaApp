@@ -9,6 +9,46 @@ DefaultTypeMap.MatchNamesWithUnderscores = true;
 
 var builder = WebApplication.CreateBuilder(args);
 
+if (args.Contains("--encrypt-config", StringComparer.OrdinalIgnoreCase))
+{
+    var key = Environment.GetEnvironmentVariable("VETCLINIC_SECRET_KEY");
+    if (string.IsNullOrWhiteSpace(key))
+    {
+        Console.Error.WriteLine("Error: defina la variable de entorno VETCLINIC_SECRET_KEY antes de ejecutar --encrypt-config.");
+        Environment.Exit(1);
+    }
+
+    var sourcePath = Path.Combine(builder.Environment.ContentRootPath, "appsettings.Development.json");
+    var targetPath = Path.Combine(builder.Environment.ContentRootPath, EncryptedConfigLoader.EncryptedFileName);
+    EncryptedConfigLoader.EncryptFile(sourcePath, targetPath, key);
+    Console.WriteLine($"Archivo cifrado generado correctamente en: {targetPath}");
+    return;
+}
+
+var secretKey = Environment.GetEnvironmentVariable("VETCLINIC_SECRET_KEY");
+if (!string.IsNullOrWhiteSpace(secretKey) &&
+    EncryptedConfigLoader.ResolveEncryptedPath(builder.Environment.ContentRootPath) is not null)
+{
+    try
+    {
+        EncryptedConfigLoader.LoadIntoConfiguration(builder.Configuration, builder.Environment.ContentRootPath, secretKey);
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Error de configuración cifrada: {ex.Message}");
+        Environment.Exit(1);
+    }
+}
+
+var pgConn = builder.Configuration.GetConnectionString("SupabasePostgres") ?? string.Empty;
+var mongoConn = builder.Configuration.GetConnectionString("MongoAtlas") ?? string.Empty;
+if (string.IsNullOrWhiteSpace(pgConn) || pgConn.Contains("<PASSWORD>", StringComparison.Ordinal) ||
+    string.IsNullOrWhiteSpace(mongoConn) || mongoConn.Contains("<PASSWORD>", StringComparison.Ordinal))
+{
+    Console.Error.WriteLine("No hay credenciales válidas cargadas. Defina VETCLINIC_SECRET_KEY para descifrar appsettings.enc o cree appsettings.Development.json.");
+    Environment.Exit(1);
+}
+
 builder.Services.Configure<MongoDatabaseSettings>(
     builder.Configuration.GetSection(MongoDatabaseSettings.SectionName));
 

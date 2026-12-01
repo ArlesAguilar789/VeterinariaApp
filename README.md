@@ -88,9 +88,11 @@ Base2000/
         ├── VetClinic.Web.csproj       # .NET 10 + Npgsql, Dapper, MongoDB.Driver, BCrypt.Net-Next
         ├── Program.cs                 # Arranque Kestrel, DI, middlewares e inicialización DB
         ├── appsettings.json           # Plantilla sin credenciales
+        ├── appsettings.enc            # Credenciales cifradas con AES-256-GCM (seguro para Git)
         ├── appsettings.Development.json # Credenciales locales (excluido en .gitignore)
         ├── Configuration/
-        │   └── DatabaseSettings.cs
+        │   ├── DatabaseSettings.cs
+        │   └── EncryptedConfigLoader.cs # Descifra appsettings.enc en memoria RAM con VETCLINIC_SECRET_KEY
         ├── Data/
         │   ├── PostgresConnectionFactory.cs
         │   ├── MongoContext.cs
@@ -158,7 +160,19 @@ Base2000/
 - [.NET 10 SDK](https://dotnet.microsoft.com/) (`10.0.x`)
 - Proyecto en **Supabase (PostgreSQL)** y clúster en **MongoDB Atlas** (`veterinaria_db`)
 
-### 2. Configurar credenciales locales
+### 2. Configurar credenciales (2 opciones)
+
+**Opción A — Descifrar `appsettings.enc` en memoria (recomendada para colaboradores):**
+El repositorio incluye `src/VetClinic.Web/appsettings.enc` cifrado con **AES-256-GCM + PBKDF2-SHA256** (200,000 iteraciones). Solo solicita la clave maestra al administrador del repositorio, defínela en `VETCLINIC_SECRET_KEY` y ejecuta la aplicación (las credenciales se descifran únicamente en memoria RAM sin escribir archivos planos en disco):
+
+```powershell
+$env:VETCLINIC_SECRET_KEY="clave-maestra-compartida"
+dotnet run --project src/VetClinic.Web/VetClinic.Web.csproj --urls http://localhost:5080
+```
+
+> **Nota para MongoDB Atlas:** asegúrate de tener habilitada la IP del colaborador (o `0.0.0.0/0` para demos) en *Network Access* dentro de Atlas.
+
+**Opción B — Usar tus propias bases de datos (`appsettings.Development.json`):**
 Crea `src/VetClinic.Web/appsettings.Development.json` (archivo ignorado por `.gitignore` para evitar exponer secretos en GitHub):
 
 ```json
@@ -175,11 +189,17 @@ Crea `src/VetClinic.Web/appsettings.Development.json` (archivo ignorado por `.gi
 }
 ```
 
+Para regenerar `appsettings.enc` tras modificar tus credenciales locales:
+```powershell
+$env:VETCLINIC_SECRET_KEY="tu-nueva-clave-maestra"
+dotnet run --project src/VetClinic.Web/VetClinic.Web.csproj -- --encrypt-config
+```
+
 ### 3. Compilar y ejecutar
 ```bash
 dotnet restore VetClinic.slnx
 dotnet build VetClinic.slnx
-dotnet run --project src/VetClinic.Web/VetClinic.Web.csproj --urls http://localhost:5080 --environment Development
+dotnet run --project src/VetClinic.Web/VetClinic.Web.csproj --urls http://localhost:5080
 ```
 
 Al iniciar por primera vez, `DatabaseInitializer` verifica de forma idempotente:
