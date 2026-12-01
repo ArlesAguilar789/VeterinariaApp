@@ -16,6 +16,7 @@ public sealed class AdminController : ControllerBase
     private readonly AuditService _audit;
     private readonly MigrationService _migration;
     private readonly BackupService _backup;
+    private readonly CatalogService _catalog;
     private readonly PostgresConnectionFactory _pg;
 
     public AdminController(
@@ -24,6 +25,7 @@ public sealed class AdminController : ControllerBase
         AuditService audit,
         MigrationService migration,
         BackupService backup,
+        CatalogService catalog,
         PostgresConnectionFactory pg)
     {
         _monitor = monitor;
@@ -31,6 +33,7 @@ public sealed class AdminController : ControllerBase
         _audit = audit;
         _migration = migration;
         _backup = backup;
+        _catalog = catalog;
         _pg = pg;
     }
 
@@ -161,5 +164,92 @@ public sealed class AdminController : ControllerBase
         var actor = HttpContext.RequireRole("Admin");
         var (bytes, fileName) = await _backup.GenerateBackupZipAsync(actor, ct);
         return File(bytes, "application/zip", fileName);
+    }
+
+    [HttpGet("catalogs")]
+    public async Task<ActionResult<AdminCatalogSnapshotDto>> GetCatalogs(CancellationToken ct)
+    {
+        HttpContext.RequireRole("Admin");
+        return Ok(await _catalog.GetSnapshotAsync(ct));
+    }
+
+    [HttpPost("catalogs/medicamentos")]
+    public async Task<ActionResult<MedicamentoDto>> CreateMedicamento([FromBody] MedicamentoRequest req, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        return Ok(await _catalog.CreateMedicamentoAsync(req, actor, ct));
+    }
+
+    [HttpPut("catalogs/medicamentos/{id:int}")]
+    public async Task<ActionResult<MedicamentoDto>> UpdateMedicamento(int id, [FromBody] MedicamentoRequest req, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        return Ok(await _catalog.UpdateMedicamentoAsync(id, req, actor, ct));
+    }
+
+    [HttpDelete("catalogs/medicamentos/{id:int}")]
+    public async Task<ActionResult> DeleteMedicamento(int id, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        await _catalog.DeleteMedicamentoAsync(id, actor, ct);
+        return Ok(new { message = "Medicamento eliminado." });
+    }
+
+    [HttpPost("catalogs/servicios")]
+    public async Task<ActionResult<ServicioDto>> CreateServicio([FromBody] ServicioRequest req, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        return Ok(await _catalog.CreateServicioAsync(req, actor, ct));
+    }
+
+    [HttpPut("catalogs/servicios/{id:int}")]
+    public async Task<ActionResult<ServicioDto>> UpdateServicio(int id, [FromBody] ServicioRequest req, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        return Ok(await _catalog.UpdateServicioAsync(id, req, actor, ct));
+    }
+
+    [HttpDelete("catalogs/servicios/{id:int}")]
+    public async Task<ActionResult> DeleteServicio(int id, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        await _catalog.DeleteServicioAsync(id, actor, ct);
+        return Ok(new { message = "Servicio eliminado." });
+    }
+
+    [HttpPost("catalogs/veterinarios")]
+    public async Task<ActionResult<VeterinarioDto>> CreateVeterinario([FromBody] VeterinarioRequest req, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        return Ok(await _catalog.CreateVeterinarioAsync(req, actor, ct));
+    }
+
+    [HttpPut("catalogs/veterinarios/{id:int}")]
+    public async Task<ActionResult<VeterinarioDto>> UpdateVeterinario(int id, [FromBody] VeterinarioRequest req, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        return Ok(await _catalog.UpdateVeterinarioAsync(id, req, actor, ct));
+    }
+
+    [HttpDelete("catalogs/veterinarios/{id:int}")]
+    public async Task<ActionResult> DeleteVeterinario(int id, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        await _catalog.DeleteVeterinarioAsync(id, actor, ct);
+        return Ok(new { message = "Veterinario eliminado." });
+    }
+
+    [HttpPost("catalogs/especies")]
+    public async Task<ActionResult<EspecieDto>> CreateEspecie([FromBody] EspecieRequest req, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        return Ok(await _catalog.CreateEspecieAsync(req, actor, ct));
+    }
+
+    [HttpPost("catalogs/razas")]
+    public async Task<ActionResult<RazaDto>> CreateRaza([FromBody] RazaRequest req, CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        return Ok(await _catalog.CreateRazaAsync(req, actor, ct));
     }
 }

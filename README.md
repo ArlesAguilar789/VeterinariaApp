@@ -60,9 +60,13 @@ flowchart TD
 
 ### 7. Protecciones contra Errores de Usuario ("Capa 8")
 - **Inactividad automática (60 segundos):** escucha eventos de ratón, teclado, toque y desplazamiento; a los 50 segundos muestra un modal con cuenta regresiva de 10 segundos (*"Sesión por expirar"*) y botón *"Continuar"*; si llega a 0, llama a `/api/auth/timeout`, registra `TIMEOUT` en auditoría y redirige al login.
-- **Doble confirmación:** modal obligatorio antes de desactivar usuarios, forzar cierres de sesión o migrar citas a MongoDB.
+- **Doble confirmación:** modal obligatorio antes de desactivar usuarios, eliminar registros, forzar cierres de sesión o migrar citas a MongoDB.
 - **Bloqueo contra doble clic:** utilidad `withLock` que deshabilita botones asíncronos mostrando *"Procesando..."* hasta concluir la petición.
 - **Aislamiento de excepciones:** `GlobalExceptionMiddleware` captura `NpgsqlException`, `PostgresException`, `MongoException` y reglas de negocio, respondiendo mensajes claros en español sin exponer *stack traces* ni detalles sensibles.
+
+### 8. Constructor Visual de Consultas Sin SQL (`QueryService`)
+- En lugar de exponer un editor SQL abierto (riesgoso para usuarios no técnicos y vulnerable a errores), el módulo **Consultas** ofrece **accesos rápidos de 1 clic** y filtros visuales contextuales (fechas, doctor, especie, raza dependiente, sexo, estado, método de pago, medicamento, servicio y búsqueda por texto).
+- Las restricciones de acceso se validan estrictamente en el servidor según el rol (`Admin`: 6 dominios, `Recepcionista`: 3, `Doctor`: 3 forzando `veterinario_id = sesión actual`) y todas las consultas se construyen con `DynamicParameters` en PostgreSQL y filtros tipados en MongoDB Atlas.
 
 ---
 
@@ -93,6 +97,8 @@ Base2000/
         │   ├── AuthModels.cs
         │   ├── ClinicModels.cs
         │   ├── AdminModels.cs
+        │   ├── CatalogModels.cs
+        │   ├── QueryModels.cs
         │   └── MongoModels.cs
         ├── Services/
         │   ├── AuditService.cs
@@ -101,7 +107,9 @@ Base2000/
         │   ├── DoctorService.cs
         │   ├── MonitorService.cs
         │   ├── MigrationService.cs
-        │   └── BackupService.cs
+        │   ├── BackupService.cs
+        │   ├── CatalogService.cs
+        │   └── QueryService.cs
         ├── Middleware/
         │   ├── GlobalExceptionMiddleware.cs
         │   └── SessionAuthMiddleware.cs
@@ -109,7 +117,8 @@ Base2000/
         │   ├── AuthController.cs
         │   ├── ReceptionController.cs
         │   ├── DoctorController.cs
-        │   └── AdminController.cs
+        │   ├── AdminController.cs
+        │   └── QueryController.cs
         └── wwwroot/
             ├── index.html
             ├── css/app.css
@@ -123,7 +132,8 @@ Base2000/
                     ├── login.js
                     ├── reception.js
                     ├── doctor.js
-                    └── admin.js
+                    ├── admin.js
+                    └── queries.js
 ```
 
 ---
@@ -132,9 +142,9 @@ Base2000/
 
 | Rol | Módulos y Capacidades |
 | --- | --- |
-| **Recepcionista** | Agenda del día con filtro por veterinario, validación anti-empalmes (`±30 min`), alta rápida de dueños y mascotas, cambio de estado (`En espera`, `En consulta`, `Cancelada`) y registro de pagos (`Efectivo`, `Tarjeta`, `Transferencia`). |
-| **Doctor** | Bandeja filtrada exclusivamente por su `veterinario_id`, consulta de historial clínico previo de la mascota en MongoDB Atlas (`expedientes_clinicos`), captura de diagnóstico, notas clínicas, recetas médicas y servicios aplicados, marcando la cita como `Finalizada`. |
-| **Admin (DBA)** | 5 módulos en barra lateral: **Monitor de Conexión** (ping/latencia en ms y métricas SQL vs NoSQL), **Control de Acceso y Sesiones** (CRUD con baja lógica, bloqueo de auto-desactivación y cierre forzado de sesiones activas), **Auditoría** (filtros por fecha/usuario/BD y exportación CSV), **Migración SQL -> NoSQL** y **Respaldo (Backup)** en archivo `.zip` completo. |
+| **Recepcionista** | Agenda del día con filtro por veterinario, validación anti-empalmes (`±30 min`), alta rápida de dueños y mascotas, cambio de estado (`En espera`, `En consulta`, `Cancelada`), registro de pagos (`Efectivo`, `Tarjeta`, `Transferencia`) y **Consultas** visuales sobre `Citas`, `Mascotas` y `Pagos` (+ CSV). |
+| **Doctor** | Bandeja filtrada exclusivamente por su `veterinario_id`, consulta de historial clínico previo de la mascota en MongoDB Atlas (`expedientes_clinicos`), captura de diagnóstico, notas clínicas, recetas médicas y servicios aplicados (`Finalizada`), más **Consultas** visuales restringidas a sus propias `Citas`, `Recetas` y `Expedientes MongoDB` (+ CSV). |
+| **Admin (DBA)** | 7 módulos en barra lateral: **Monitor de Conexión** (actualización automática cada 3 s en tiempo real con estado `Operativo` / `Inactivo`, latencia en ms y métricas SQL vs NoSQL), **Control de Acceso y Sesiones** (CRUD con baja lógica, bloqueo de auto-desactivación y cierre forzado de sesiones activas), **Catálogos y Tablas** (gestión de Medicamentos, Servicios, Especies/Razas, consulta de Veterinarios/Mascotas y visor de documentos MongoDB), **Consultas** globales en los 6 dominios SQL + NoSQL con exportación CSV, **Auditoría** (filtros y CSV), **Migración SQL -> NoSQL** y **Respaldo (Backup)** en archivo `.zip` completo (16 tablas PostgreSQL + 2 colecciones MongoDB + `manifest.json`). |
 
 ---
 
@@ -189,7 +199,9 @@ Al iniciar por primera vez, `DatabaseInitializer` verifica de forma idempotente:
 - **Compilación `.NET 10`:** `dotnet build VetClinic.slnx` completado con `0` errores y `0` advertencias.
 - **Pruebas end-to-end contra bases reales en la nube:**
   - Aislamiento estricto por rol (`401` ante acceso cruzado o credenciales inválidas).
-  - Monitor de conexión en vivo con latencia medida hacia Supabase PostgreSQL y MongoDB Atlas.
+  - Monitor de conexión en tiempo real (`Operativo`/`Inactivo` + latencia en ms hacia Supabase PostgreSQL y MongoDB Atlas, sondeo cada 3 s).
+  - Gestión de catálogos (`Medicamentos`, `Servicios`, `Especies/Razas`, `Veterinarios`, `Mascotas` y documentos de `expedientes_clinicos` en MongoDB) con bloqueo `409 Conflict` al intentar eliminar registros en uso.
+  - Constructor visual de **Consultas** sin SQL validado por rol (6 dominios en Admin, 3 en Recepcionista, 3 en Doctor aislados a su `veterinario_id`) + exportación CSV.
   - Alta de dueños/mascotas, creación de citas y rechazo `409 Conflict` ante empalmes de horario (`±30 min`).
   - Consulta de historial previo en MongoDB desde la bandeja del doctor y cierre clínico con recetas y servicios.
   - Migración SQL → NoSQL de citas finalizadas verificando la inserción en `expedientes_clinicos` y actualización `migrado_nosql = true`.

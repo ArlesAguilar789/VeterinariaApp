@@ -3,9 +3,10 @@ import { icon } from './icons.js';
 import { startInactivityGuard, stopInactivityGuard } from './inactivity.js';
 import { escapeHtml, toast, withLock } from './ui.js';
 import { renderLogin } from './views/login.js';
-import { getReceptionNav, renderReceptionSection } from './views/reception.js';
-import { getDoctorNav, renderDoctorSection } from './views/doctor.js';
-import { getAdminNav, renderAdminSection, stopMonitorPolling } from './views/admin.js?v=2';
+import { getReceptionNav, renderReceptionSection } from './views/reception.js?v=6';
+import { getDoctorNav, renderDoctorSection } from './views/doctor.js?v=6';
+import { getAdminNav, renderAdminSection, stopMonitorPolling } from './views/admin.js?v=6';
+import { renderQueriesSection } from './views/queries.js?v=6';
 
 const appRoot = document.getElementById('app');
 
@@ -26,7 +27,16 @@ function resetModuleState() {
   state.selectedCitaId = null;
   state.editingStaff = null;
   state.adminAccessTab = 'personal';
+  state.adminCatalogTab = 'medicamentos';
+  state.catalogSearch = '';
+  state.catalogEditing = null;
+  state.catalogShowForm = false;
   state.auditFilter = null;
+  state.queryMeta = null;
+  state.queryDataset = null;
+  state.queryFilters = null;
+  state.queryResult = null;
+  state.activePreset = null;
   state.selectedPagoCitaId = null;
   state.selectedPagoSugerido = 0;
 }
@@ -161,7 +171,9 @@ async function renderCurrentView() {
   viewContent.innerHTML = `<div class="card" style="color:var(--text-muted);">Cargando...</div>`;
 
   try {
-    if (state.session.rol === 'Recepcionista') {
+    if (state.section === 'consultas') {
+      await renderQueriesSection(viewContent, state);
+    } else if (state.session.rol === 'Recepcionista') {
       await renderReceptionSection(viewContent, state.section, state);
     } else if (state.session.rol === 'Doctor') {
       await renderDoctorSection(viewContent, state.section, state);

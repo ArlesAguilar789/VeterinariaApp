@@ -39,7 +39,7 @@ public sealed class PostgresConnectionFactory
                 Connected = true,
                 LatencyMs = sw.ElapsedMilliseconds,
                 Status = "Conectado",
-                Message = "Supabase PostgreSQL operativo",
+                Message = "Operativo",
                 CheckedAtUtc = DateTime.UtcNow
             };
         }
@@ -51,7 +51,7 @@ public sealed class PostgresConnectionFactory
                 Connected = false,
                 LatencyMs = sw.ElapsedMilliseconds,
                 Status = "Error",
-                Message = "No fue posible establecer conexión con PostgreSQL",
+                Message = "Inactivo",
                 CheckedAtUtc = DateTime.UtcNow
             };
         }

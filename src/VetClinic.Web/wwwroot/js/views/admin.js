@@ -1,11 +1,13 @@
 import { api } from '../api.js';
 import { icon } from '../icons.js';
-import { confirmModal, escapeHtml, formatDateTime, statusBadge, toast, withLock } from '../ui.js';
+import { confirmModal, escapeHtml, formatCurrency, formatDateTime, statusBadge, toast, withLock } from '../ui.js';
 
 export function getAdminNav() {
   return [
     { id: 'monitor', label: 'Monitor de Conexión', icon: 'activity' },
     { id: 'acceso', label: 'Control de Acceso y Sesiones', icon: 'shield' },
+    { id: 'catalogos', label: 'Catálogos y Tablas', icon: 'layers' },
+    { id: 'consultas', label: 'Consultas', icon: 'search' },
     { id: 'auditoria', label: 'Auditoría', icon: 'fileText' },
     { id: 'migracion', label: 'Migración SQL -> NoSQL', icon: 'arrowRightLeft' },
     { id: 'respaldo', label: 'Respaldo (Backup)', icon: 'archive' }
@@ -35,6 +37,9 @@ export async function renderAdminSection(container, section, state) {
     case 'acceso':
       await renderAcceso(container, state);
       break;
+    case 'catalogos':
+      await renderCatalogos(container, state, true);
+      break;
     case 'auditoria':
       await renderAuditoria(container, state);
       break;
@@ -61,11 +66,11 @@ function updateMonitorDom(data) {
 
   setHtml('pg-status-badge', statusBadge(data.postgres.status));
   setText('pg-latency', `${data.postgres.latencyMs} ms`);
-  setText('pg-message', data.postgres.message);
+  setText('pg-message', data.postgres.connected ? 'Operativo' : 'Inactivo');
 
   setHtml('mongo-status-badge', statusBadge(data.mongo.status));
   setText('mongo-latency', `${data.mongo.latencyMs} ms`);
-  setText('mongo-message', data.mongo.message);
+  setText('mongo-message', data.mongo.connected ? 'Operativo' : 'Inactivo');
 
   setText('m-citas', String(data.citasHoy));
   setText('m-sesiones', String(data.usuariosActivos));
@@ -92,7 +97,7 @@ async function renderMonitor(container) {
         </div>
         <div>
           <div id="pg-latency" class="metric-value">${data.postgres.latencyMs} ms</div>
-          <div id="pg-message" class="metric-sub">${escapeHtml(data.postgres.message)}</div>
+          <div id="pg-message" class="metric-sub">${data.postgres.connected ? 'Operativo' : 'Inactivo'}</div>
         </div>
       </div>
 
@@ -103,7 +108,7 @@ async function renderMonitor(container) {
         </div>
         <div>
           <div id="mongo-latency" class="metric-value">${data.mongo.latencyMs} ms</div>
-          <div id="mongo-message" class="metric-sub">${escapeHtml(data.mongo.message)}</div>
+          <div id="mongo-message" class="metric-sub">${data.mongo.connected ? 'Operativo' : 'Inactivo'}</div>
         </div>
       </div>
     </div>
@@ -638,6 +643,593 @@ async function renderRespaldo(container) {
       } catch (err) {
         toast(err.message, 'error');
       }
+    });
+  });
+}
+
+async function renderCatalogos(container, state, forceReload = false) {
+  const tab = state.adminCatalogTab || 'medicamentos';
+  const search = (state.catalogSearch || '').trim();
+  const q = search.toLowerCase();
+  if (forceReload || !state.adminCatalogSnapshot) {
+    state.adminCatalogSnapshot = await api.get('/api/admin/catalogs');
+  }
+  const data = state.adminCatalogSnapshot;
+
+  const isMongo = tab === 'expedientes';
+  const engineBadge = isMongo
+    ? '<span class="badge badge-green">MongoDB</span>'
+    : '<span class="badge badge-blue">PostgreSQL</span>';
+
+  const canCreate = ['medicamentos', 'servicios', 'taxonomia'].includes(tab);
+  const editing = state.catalogEditing || null;
+  const showForm = Boolean(state.catalogShowForm || editing);
+
+  const filterLists = (queryStr) => {
+    const lq = (queryStr || '').trim().toLowerCase();
+    return {
+      meds: data.medicamentos.filter(m =>
+        !lq || m.nombre.toLowerCase().includes(lq) || m.presentacion.toLowerCase().includes(lq)),
+      srvs: data.servicios.filter(s =>
+        !lq || s.nombre.toLowerCase().includes(lq)),
+      vets: data.veterinarios.filter(v =>
+        !lq || v.nombreCompleto.toLowerCase().includes(lq) || v.cedula.toLowerCase().includes(lq)),
+      razas: data.razas.filter(r =>
+        !lq || r.nombre.toLowerCase().includes(lq) || r.especieNombre.toLowerCase().includes(lq)),
+      mascotas: data.mascotas.filter(m =>
+        !lq || m.nombre.toLowerCase().includes(lq) || m.duenoNombre.toLowerCase().includes(lq) || m.especieNombre.toLowerCase().includes(lq)),
+      expedientes: data.expedientes.filter(e =>
+        !lq ||
+        (e.mascota?.nombre || '').toLowerCase().includes(lq) ||
+        (e.dueno?.nombreCompleto || '').toLowerCase().includes(lq) ||
+        (e.veterinario?.nombreCompleto || '').toLowerCase().includes(lq) ||
+        (e.diagnostico || '').toLowerCase().includes(lq))
+    };
+  };
+
+  let filtered = filterLists(search);
+  const countForTab = (lists) => ({
+    medicamentos: lists.meds.length,
+    servicios: lists.srvs.length,
+    veterinarios: lists.vets.length,
+    taxonomia: lists.razas.length,
+    pacientes: lists.mascotas.length,
+    expedientes: lists.expedientes.length
+  })[tab];
+
+  container.innerHTML = `
+    <div class="page-head">
+      <div class="actions-row">
+        <h2 class="page-title">Catálogos y tablas</h2>
+        <span id="cat-count-badge" class="badge badge-neutral">${countForTab(filtered)}</span>
+        ${engineBadge}
+      </div>
+      <div class="actions-row">
+        <div style="position:relative;min-width:210px;">
+          <input id="cat-search" class="input" type="search" placeholder="Buscar registro..." value="${escapeHtml(search)}" />
+        </div>
+        ${canCreate ? `
+          <button id="btn-cat-new" class="btn btn-primary">
+            ${icon('plus')} Nuevo
+          </button>
+        ` : ''}
+        <button id="btn-cat-refresh" class="btn" title="Actualizar">${icon('refresh')}</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn ${tab === 'medicamentos' ? 'active' : ''}" data-tab="medicamentos">Medicamentos (${data.medicamentos.length})</button>
+      <button class="tab-btn ${tab === 'servicios' ? 'active' : ''}" data-tab="servicios">Servicios (${data.servicios.length})</button>
+      <button class="tab-btn ${tab === 'veterinarios' ? 'active' : ''}" data-tab="veterinarios">Veterinarios (${data.veterinarios.length})</button>
+      <button class="tab-btn ${tab === 'taxonomia' ? 'active' : ''}" data-tab="taxonomia">Especies y Razas (${data.razas.length})</button>
+      <button class="tab-btn ${tab === 'pacientes' ? 'active' : ''}" data-tab="pacientes">Mascotas (${data.mascotas.length})</button>
+      <button class="tab-btn ${tab === 'expedientes' ? 'active' : ''}" data-tab="expedientes">Expedientes MongoDB (${data.expedientes.length})</button>
+    </div>
+
+    ${showForm && canCreate ? renderCatalogFormMarkup(tab, editing, data.especies) : ''}
+
+    <div id="cat-table-card" class="card">
+      ${renderCatalogTableMarkup(tab, filtered)}
+    </div>
+  `;
+
+  container.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      state.adminCatalogTab = btn.dataset.tab;
+      state.catalogEditing = null;
+      state.catalogShowForm = false;
+      await renderCatalogos(container, state);
+    });
+  });
+
+  const searchInput = container.querySelector('#cat-search');
+  searchInput.addEventListener('input', () => {
+    state.catalogSearch = searchInput.value;
+    filtered = filterLists(state.catalogSearch);
+    const badge = container.querySelector('#cat-count-badge');
+    if (badge) badge.textContent = String(countForTab(filtered));
+    const tableCard = container.querySelector('#cat-table-card');
+    if (tableCard) {
+      tableCard.innerHTML = renderCatalogTableMarkup(tab, filtered);
+      bindCatalogTableEvents(container, tab, filtered, state);
+    }
+  });
+
+  container.querySelector('#btn-cat-refresh')?.addEventListener('click', async (e) => {
+    await withLock(e.currentTarget, () => renderCatalogos(container, state, true));
+  });
+
+  container.querySelector('#btn-cat-new')?.addEventListener('click', async () => {
+    state.catalogEditing = null;
+    state.catalogShowForm = !state.catalogShowForm;
+    await renderCatalogos(container, state);
+  });
+
+  container.querySelector('#btn-cat-cancel')?.addEventListener('click', async () => {
+    state.catalogEditing = null;
+    state.catalogShowForm = false;
+    await renderCatalogos(container, state);
+  });
+
+  bindCatalogFormEvents(container, tab, editing, state);
+  bindCatalogTableEvents(container, tab, filtered, state);
+}
+
+function renderCatalogFormMarkup(tab, editing, especies) {
+  if (tab === 'medicamentos') {
+    return `
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header">
+          <h3 class="card-title">${editing ? `Editar medicamento #${editing.id}` : 'Nuevo medicamento'}</h3>
+        </div>
+        <form id="form-cat-entity" class="form-grid">
+          <div class="form-group">
+            <label for="f-med-nombre">Nombre</label>
+            <input id="f-med-nombre" class="input" required value="${escapeHtml(editing?.nombre || '')}" />
+          </div>
+          <div class="form-group">
+            <label for="f-med-pres">Presentación</label>
+            <input id="f-med-pres" class="input" required value="${escapeHtml(editing?.presentacion || '')}" />
+          </div>
+          <div class="form-group">
+            <label for="f-med-stock">Stock</label>
+            <input id="f-med-stock" class="input" type="number" min="0" required value="${editing ? editing.stock : 0}" />
+          </div>
+          <div class="form-full actions-row" style="justify-content:flex-end;">
+            <button type="button" id="btn-cat-cancel" class="btn">Cancelar</button>
+            <button type="submit" id="btn-cat-save" class="btn btn-primary">${editing ? 'Actualizar' : 'Guardar'}</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  if (tab === 'servicios') {
+    return `
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header">
+          <h3 class="card-title">${editing ? `Editar servicio #${editing.id}` : 'Nuevo servicio clínico'}</h3>
+        </div>
+        <form id="form-cat-entity" class="form-grid">
+          <div class="form-group">
+            <label for="f-srv-nombre">Nombre del servicio</label>
+            <input id="f-srv-nombre" class="input" required value="${escapeHtml(editing?.nombre || '')}" />
+          </div>
+          <div class="form-group">
+            <label for="f-srv-precio">Precio base (MXN)</label>
+            <input id="f-srv-precio" class="input" type="number" step="0.01" min="0" required value="${editing ? editing.precioBase : ''}" />
+          </div>
+          <div class="form-full actions-row" style="justify-content:flex-end;">
+            <button type="button" id="btn-cat-cancel" class="btn">Cancelar</button>
+            <button type="submit" id="btn-cat-save" class="btn btn-primary">${editing ? 'Actualizar' : 'Guardar'}</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  if (tab === 'veterinarios') {
+    return `
+      <div class="card" style="margin-bottom:16px;">
+        <div class="card-header">
+          <h3 class="card-title">${editing ? `Editar veterinario #${editing.id}` : 'Nuevo veterinario'}</h3>
+        </div>
+        <form id="form-cat-entity" class="form-grid">
+          <div class="form-group">
+            <label for="f-vet-nombre">Nombre</label>
+            <input id="f-vet-nombre" class="input" required value="${escapeHtml(editing?.nombre || '')}" />
+          </div>
+          <div class="form-group">
+            <label for="f-vet-apellido">Apellido</label>
+            <input id="f-vet-apellido" class="input" required value="${escapeHtml(editing?.apellido || '')}" />
+          </div>
+          <div class="form-group">
+            <label for="f-vet-cedula">Cédula profesional</label>
+            <input id="f-vet-cedula" class="input" required value="${escapeHtml(editing?.cedula || '')}" />
+          </div>
+          <div class="form-full actions-row" style="justify-content:flex-end;">
+            <button type="button" id="btn-cat-cancel" class="btn">Cancelar</button>
+            <button type="submit" id="btn-cat-save" class="btn btn-primary">${editing ? 'Actualizar' : 'Guardar'}</button>
+          </div>
+        </form>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="grid-2" style="margin-bottom:16px;">
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Nueva especie</h3>
+        </div>
+        <form id="form-cat-especie">
+          <div class="form-group">
+            <label for="f-esp-nombre">Nombre de especie</label>
+            <input id="f-esp-nombre" class="input" required placeholder="Ej. Reptil" />
+          </div>
+          <button type="submit" id="btn-esp-save" class="btn btn-primary">Guardar especie</button>
+        </form>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h3 class="card-title">Nueva raza</h3>
+        </div>
+        <form id="form-cat-raza">
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="f-raza-esp">Especie</label>
+              <select id="f-raza-esp" required>
+                <option value="">Seleccionar...</option>
+                ${especies.map(e => `<option value="${e.id}">${escapeHtml(e.nombre)}</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="f-raza-nombre">Nombre de raza</label>
+              <input id="f-raza-nombre" class="input" required placeholder="Ej. Beagle" />
+            </div>
+          </div>
+          <button type="submit" id="btn-raza-save" class="btn btn-primary" style="margin-top:12px;">Guardar raza</button>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function renderCatalogTableMarkup(tab, lists) {
+  if (tab === 'medicamentos') {
+    if (!lists.meds.length) return '<div class="empty-state">Sin medicamentos registrados.</div>';
+    return `
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Nombre</th>
+              <th>Presentación</th>
+              <th>Stock</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${lists.meds.map(m => `
+              <tr>
+                <td class="cell-sub">#${m.id}</td>
+                <td><strong>${escapeHtml(m.nombre)}</strong></td>
+                <td>${escapeHtml(m.presentacion)}</td>
+                <td>${m.stock <= 5 ? `<span class="badge badge-amber">${m.stock}</span>` : `<span class="badge badge-green">${m.stock}</span>`}</td>
+                <td>
+                  <div class="actions-row">
+                    <button class="btn btn-sm js-cat-edit" data-id="${m.id}">${icon('edit')} Editar</button>
+                    <button class="btn btn-sm btn-danger js-cat-del" data-id="${m.id}" data-label="${escapeHtml(m.nombre)}">${icon('trash')}</button>
+                  </div>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  if (tab === 'servicios') {
+    if (!lists.srvs.length) return '<div class="empty-state">Sin servicios registrados.</div>';
+    return `
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Servicio</th>
+              <th>Precio base</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${lists.srvs.map(s => `
+              <tr>
+                <td class="cell-sub">#${s.id}</td>
+                <td><strong>${escapeHtml(s.nombre)}</strong></td>
+                <td>${formatCurrency(s.precioBase)}</td>
+                <td>
+                  <div class="actions-row">
+                    <button class="btn btn-sm js-cat-edit" data-id="${s.id}">${icon('edit')} Editar</button>
+                    <button class="btn btn-sm btn-danger js-cat-del" data-id="${s.id}" data-label="${escapeHtml(s.nombre)}">${icon('trash')}</button>
+                  </div>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  if (tab === 'veterinarios') {
+    if (!lists.vets.length) return '<div class="empty-state">Sin veterinarios registrados.</div>';
+    return `
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Nombre completo</th>
+              <th>Cédula</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${lists.vets.map(v => `
+              <tr>
+                <td class="cell-sub">#${v.id}</td>
+                <td><strong>${escapeHtml(v.nombreCompleto)}</strong></td>
+                <td>${escapeHtml(v.cedula)}</td>
+                <td>
+                  <div class="actions-row">
+                    <button class="btn btn-sm js-cat-edit" data-id="${v.id}">${icon('edit')} Editar</button>
+                    <button class="btn btn-sm btn-danger js-cat-del" data-id="${v.id}" data-label="${escapeHtml(v.nombreCompleto)}">${icon('trash')}</button>
+                  </div>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  if (tab === 'taxonomia') {
+    if (!lists.razas.length) return '<div class="empty-state">Sin razas registradas.</div>';
+    return `
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Especie</th>
+              <th>Raza</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${lists.razas.map(r => `
+              <tr>
+                <td class="cell-sub">#${r.id}</td>
+                <td>${escapeHtml(r.especieNombre)}</td>
+                <td><strong>${escapeHtml(r.nombre)}</strong></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  if (tab === 'pacientes') {
+    if (!lists.mascotas.length) return '<div class="empty-state">Sin mascotas registradas.</div>';
+    return `
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Mascota</th>
+              <th>Especie / Raza</th>
+              <th>Sexo</th>
+              <th>Dueño</th>
+              <th>Teléfono</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${lists.mascotas.map(m => `
+              <tr>
+                <td class="cell-sub">#${m.id}</td>
+                <td><strong>${escapeHtml(m.nombre)}</strong></td>
+                <td>${escapeHtml(m.especieNombre)} · ${escapeHtml(m.razaNombre)}</td>
+                <td>${escapeHtml(m.sexo)}</td>
+                <td>${escapeHtml(m.duenoNombre)}</td>
+                <td class="cell-sub">${escapeHtml(m.duenoTelefono)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  if (!lists.expedientes.length) return '<div class="empty-state">Sin documentos en expedientes_clinicos.</div>';
+  return `
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Cita SQL</th>
+            <th>Fecha consulta</th>
+            <th>Mascota y Dueño</th>
+            <th>Veterinario</th>
+            <th>Diagnóstico</th>
+            <th>Detalle</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${lists.expedientes.map(e => `
+            <tr>
+              <td><strong>#${e.citaSqlId}</strong></td>
+              <td class="cell-sub">${escapeHtml(formatDateTime(e.fechaConsulta))}</td>
+              <td>
+                <div><strong>${escapeHtml(e.mascota?.nombre)}</strong> (${escapeHtml(e.mascota?.especie)})</div>
+                <div class="cell-sub">${escapeHtml(e.dueno?.nombreCompleto)}</div>
+              </td>
+              <td>${escapeHtml(e.veterinario?.nombreCompleto)}</td>
+              <td>${escapeHtml(e.diagnostico)}</td>
+              <td>
+                <button class="btn btn-sm js-exp-view" data-cita="${e.citaSqlId}">
+                  ${icon('eye')} Ver
+                </button>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function bindCatalogFormEvents(container, tab, editing, state) {
+  container.querySelector('#form-cat-entity')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = container.querySelector('#btn-cat-save');
+    await withLock(btn, async () => {
+      try {
+        if (tab === 'medicamentos') {
+          const payload = {
+            nombre: container.querySelector('#f-med-nombre').value.trim(),
+            presentacion: container.querySelector('#f-med-pres').value.trim(),
+            stock: Number(container.querySelector('#f-med-stock').value)
+          };
+          if (editing) await api.put(`/api/admin/catalogs/medicamentos/${editing.id}`, payload);
+          else await api.post('/api/admin/catalogs/medicamentos', payload);
+        } else if (tab === 'servicios') {
+          const payload = {
+            nombre: container.querySelector('#f-srv-nombre').value.trim(),
+            precioBase: Number(container.querySelector('#f-srv-precio').value)
+          };
+          if (editing) await api.put(`/api/admin/catalogs/servicios/${editing.id}`, payload);
+          else await api.post('/api/admin/catalogs/servicios', payload);
+        } else if (tab === 'veterinarios') {
+          const payload = {
+            nombre: container.querySelector('#f-vet-nombre').value.trim(),
+            apellido: container.querySelector('#f-vet-apellido').value.trim(),
+            cedula: container.querySelector('#f-vet-cedula').value.trim()
+          };
+          if (editing) await api.put(`/api/admin/catalogs/veterinarios/${editing.id}`, payload);
+          else await api.post('/api/admin/catalogs/veterinarios', payload);
+        }
+
+        state.catalogEditing = null;
+        state.catalogShowForm = false;
+        toast('Registro guardado correctamente.');
+        await renderCatalogos(container, state, true);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  container.querySelector('#form-cat-especie')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = container.querySelector('#btn-esp-save');
+    await withLock(btn, async () => {
+      try {
+        await api.post('/api/admin/catalogs/especies', {
+          nombre: container.querySelector('#f-esp-nombre').value.trim()
+        });
+        toast('Especie registrada.');
+        await renderCatalogos(container, state, true);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  container.querySelector('#form-cat-raza')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = container.querySelector('#btn-raza-save');
+    await withLock(btn, async () => {
+      try {
+        await api.post('/api/admin/catalogs/razas', {
+          especieId: Number(container.querySelector('#f-raza-esp').value),
+          nombre: container.querySelector('#f-raza-nombre').value.trim()
+        });
+        toast('Raza registrada.');
+        await renderCatalogos(container, state, true);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+}
+
+function bindCatalogTableEvents(container, tab, lists, state) {
+  container.querySelectorAll('.js-cat-edit').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = Number(btn.dataset.id);
+      const source = tab === 'medicamentos' ? lists.meds : tab === 'servicios' ? lists.srvs : lists.vets;
+      state.catalogEditing = source.find(x => x.id === id) || null;
+      state.catalogShowForm = true;
+      await renderCatalogos(container, state);
+    });
+  });
+
+  container.querySelectorAll('.js-cat-del').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.id;
+      const confirmed = await confirmModal({
+        title: 'Confirmar eliminación',
+        message: `Se eliminará "${btn.dataset.label}" de PostgreSQL.`,
+        confirmText: 'Eliminar',
+        danger: true
+      });
+      if (!confirmed) return;
+
+      await withLock(btn, async () => {
+        try {
+          await api.delete(`/api/admin/catalogs/${tab}/${id}`);
+          toast('Registro eliminado.');
+          await renderCatalogos(container, state, true);
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      });
+    });
+  });
+
+  container.querySelectorAll('.js-exp-view').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const citaId = Number(btn.dataset.cita);
+      const doc = lists.expedientes.find(x => x.citaSqlId === citaId);
+      if (!doc) return;
+      const root = document.getElementById('modal-root');
+      root.innerHTML = `
+        <div class="modal-overlay" role="dialog" aria-modal="true">
+          <div class="modal-box" style="max-width:600px;max-height:85vh;overflow-y:auto;">
+            <h3 class="modal-title">${icon('database')} Expediente #${doc.citaSqlId} (MongoDB)</h3>
+            <div style="font-size:13px;display:flex;flex-direction:column;gap:8px;margin-bottom:16px;">
+              <div><strong>Mongo ID:</strong> <code>${escapeHtml(doc.id)}</code></div>
+              <div><strong>Mascota:</strong> ${escapeHtml(doc.mascota?.nombre)} (${escapeHtml(doc.mascota?.especie)} · ${escapeHtml(doc.mascota?.raza)}, ${escapeHtml(doc.mascota?.sexo)})</div>
+              <div><strong>Dueño:</strong> ${escapeHtml(doc.dueno?.nombreCompleto)} (${escapeHtml(doc.dueno?.telefono)})</div>
+              <div><strong>Veterinario:</strong> ${escapeHtml(doc.veterinario?.nombreCompleto)} (${escapeHtml(doc.veterinario?.cedula)})</div>
+              <div><strong>Motivo:</strong> ${escapeHtml(doc.motivoConsulta)}</div>
+              <div><strong>Diagnóstico:</strong> ${escapeHtml(doc.diagnostico)}</div>
+              <div><strong>Notas:</strong> ${escapeHtml(doc.notasClinicas || '—')}</div>
+              <div><strong>Recetas:</strong> ${doc.recetas?.length ? doc.recetas.map(r => `${escapeHtml(r.medicamento)} (${escapeHtml(r.dosis)})`).join('; ') : 'Sin recetas'}</div>
+              <div><strong>Servicios:</strong> ${doc.serviciosAplicados?.length ? doc.serviciosAplicados.map(s => `${escapeHtml(s.nombre)} x${s.cantidad} (${formatCurrency(s.precioBase)})`).join(', ') : 'Sin servicios'}</div>
+            </div>
+            <div class="modal-actions">
+              <button type="button" id="btn-close-exp" class="btn btn-primary">Cerrar</button>
+            </div>
+          </div>
+        </div>
+      `;
+      root.querySelector('#btn-close-exp').addEventListener('click', () => { root.innerHTML = ''; });
     });
   });
 }

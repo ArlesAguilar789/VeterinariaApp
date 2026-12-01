@@ -48,7 +48,7 @@ public sealed class MongoContext
                 Connected = true,
                 LatencyMs = sw.ElapsedMilliseconds,
                 Status = "Conectado",
-                Message = $"MongoDB Atlas ({_settings.DatabaseName}) operativo",
+                Message = "Operativo",
                 CheckedAtUtc = DateTime.UtcNow
             };
         }
@@ -60,7 +60,7 @@ public sealed class MongoContext
                 Connected = false,
                 LatencyMs = sw.ElapsedMilliseconds,
                 Status = "Error",
-                Message = "No fue posible establecer conexión con MongoDB Atlas",
+                Message = "Inactivo",
                 CheckedAtUtc = DateTime.UtcNow
             };
         }

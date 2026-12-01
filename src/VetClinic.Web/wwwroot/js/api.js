@@ -77,8 +77,13 @@ export const api = {
   post: (url, body) => request(url, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   put: (url, body) => request(url, { method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
   patch: (url, body) => request(url, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
-  download: async (url, method = 'GET', fallbackName = 'archivo') => {
-    const res = await request(url, { method, rawResponse: true });
+  delete: (url) => request(url, { method: 'DELETE' }),
+  download: async (url, method = 'GET', fallbackName = 'archivo', body = null) => {
+    const res = await request(url, {
+      method,
+      body: body ? JSON.stringify(body) : undefined,
+      rawResponse: true
+    });
     const blob = await res.blob();
     const disp = res.headers.get('Content-Disposition') || '';
     const match = disp.match(/filename="?([^";]+)"?/i);

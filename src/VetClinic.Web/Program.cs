@@ -22,6 +22,8 @@ builder.Services.AddScoped<DoctorService>();
 builder.Services.AddScoped<MonitorService>();
 builder.Services.AddScoped<MigrationService>();
 builder.Services.AddScoped<BackupService>();
+builder.Services.AddScoped<CatalogService>();
+builder.Services.AddScoped<QueryService>();
 
 builder.Services.AddControllers();
 

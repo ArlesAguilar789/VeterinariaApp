@@ -4,7 +4,8 @@ import { escapeHtml, formatCurrency, formatDateTime, statusBadge, toast, withLoc
 
 export function getDoctorNav() {
   return [
-    { id: 'bandeja', label: 'Bandeja médica', icon: 'stethoscope' }
+    { id: 'bandeja', label: 'Bandeja médica', icon: 'stethoscope' },
+    { id: 'consultas', label: 'Consultas', icon: 'search' }
   ];
 }
 

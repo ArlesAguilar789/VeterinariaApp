@@ -6,7 +6,8 @@ export function getReceptionNav() {
   return [
     { id: 'agenda', label: 'Agenda de hoy', icon: 'calendar' },
     { id: 'registro', label: 'Dueños y Mascotas', icon: 'userPlus' },
-    { id: 'pagos', label: 'Registro de pagos', icon: 'creditCard' }
+    { id: 'pagos', label: 'Registro de pagos', icon: 'creditCard' },
+    { id: 'consultas', label: 'Consultas', icon: 'search' }
   ];
 }
 
