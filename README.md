@@ -1,0 +1,198 @@
+# Sistema Interno de Gestión para Clínica Veterinaria (.NET 10 · Arquitectura Híbrida)
+
+Sistema web interno para operación clínica, recepción y administración DBA construido en **.NET 10 (ASP.NET Core)** con persistencia híbrida en la nube: **Supabase (PostgreSQL)** para la operación relacional transaccional y **MongoDB Atlas** para expedientes clínicos históricos y réplica de bitácora.
+
+> **Sistema 100% interno:** no existe portal ni registro público para clientes. Los dueños se administran únicamente como entidades clínicas en PostgreSQL (`duenos`).
+
+---
+
+## Arquitectura del Sistema
+
+```mermaid
+flowchart LR
+    UI["SPA Clínica Responsiva<br/>(HTML5 / CSS3 / ES Modules)"] -->|"HTTP + Header X-Session-Id"| MW["Middlewares .NET 10<br/>(GlobalException + SessionAuth)"]
+    MW --> CTRL["Controladores API<br/>(Auth · Reception · Doctor · Admin)"]
+    CTRL --> SVC["Capa de Servicios<br/>(Dapper + Npgsql / MongoDB.Driver)"]
+    SVC -->|"Transacciones, Agenda, Pagos,<br/>Sesiones y Auditoría"| PG["Supabase PostgreSQL<br/>(Session Pooler IPv4 :5432)"]
+    SVC -->|"Expedientes Clínicos y Logs<br/>(veterinaria_db)"| MG["MongoDB Atlas<br/>(expedientes_clinicos / auditoria_logs)"]
+```
+
+### Flujo de Consolidación SQL → NoSQL
+
+```mermaid
+flowchart TD
+    A["Recepción programa cita<br/>(PostgreSQL: En espera)"] --> B["Recepción pasa paciente<br/>(En consulta)"]
+    B --> C["Doctor consulta historial previo<br/>(MongoDB: expedientes_clinicos)"]
+    C --> D["Doctor registra diagnóstico, recetas y servicios<br/>(PostgreSQL: Finalizada, migrado_nosql = false)"]
+    D --> E["Admin DBA ejecuta Migración SQL -> NoSQL<br/>(Ensambla documento único por cita_sql_id)"]
+    E --> F["MongoDB Atlas recibe expediente inmutable<br/>y PostgreSQL marca migrado_nosql = true"]
+```
+
+---
+
+## ¿Por qué se diseñó de este modo? (Decisiones de Arquitectura)
+
+### 1. Arquitectura Híbrida: Supabase PostgreSQL + MongoDB Atlas
+- **PostgreSQL para la operación diaria y control de acceso:** catálogos (`especies`, `razas`, `veterinarios`, `medicamentos`, `servicios`), validaciones estrictas de integridad referencial (`FOREIGN KEY`, `CHECK`), prevención de empalmes de horario con cálculo exacto de intervalos, control transaccional de pagos, sesiones activas y auditoría estructurada.
+- **MongoDB Atlas para expedientes clínicos (`expedientes_clinicos`):** cuando una consulta finaliza y se consolida, toda la información clínica (mascota, dueño, veterinario, motivo, diagnóstico, notas, recetas y precios históricos de servicios aplicados) queda encapsulada en un único documento JSON. Esto evita ejecutar múltiples `JOIN` sobre tablas relacionales al consultar el historial médico de una mascota y conserva una fotografía inmutable del expediente aunque los precios o catálogos cambien en el futuro.
+
+### 2. Migración Explícita SQL → NoSQL (`migrado_nosql`) en lugar de Escritura Dual Automática
+- En lugar de insertar en MongoDB en el mismo instante en que el doctor guarda la consulta, el sistema separa la operación clínica (`estado = 'Finalizada'`, `migrado_nosql = FALSE`) de la consolidación documental ejecutada desde el panel DBA.
+- **Ventajas:** permite al doctor corregir notas o recetas mientras la cita no ha sido archivada; garantiza idempotencia mediante un índice único en `cita_sql_id` en MongoDB; previene duplicados ante caídas de red y registra explícitamente el evento `MIGRACION` en la tabla `auditoria`.
+
+### 3. `Npgsql` + `Dapper` en .NET 10 en lugar de EF Core
+- **Rendimiento y control SQL directo:** Dapper permite escribir consultas SQL explícitas y parametrizadas para métricas del monitor DBA, validación anti-empalmes (`ABS(EXTRACT(EPOCH ...)) < 1800`), exportación masiva de tablas a JSON para respaldos `.zip` y lectura rápida de auditoría sin la sobrecarga de `ChangeTracker` ni abstracciones opacas.
+- **Resolución de filtros dinámicos en PostgreSQL:** las consultas con filtros opcionales (`AuditService`, `ReceptionService`) construyen dinámicamente la cláusula `WHERE` mediante `DynamicParameters`, evitando el error `42P08` de PostgreSQL ante parámetros `NULL` sin tipo inferido.
+
+### 4. Conectividad IPv4 con Supabase mediante Session Pooler
+- El host directo de Supabase (`db.<project-id>.supabase.co`) resuelve únicamente a direcciones IPv6 (`AAAA`), lo cual falla en redes locales que solo enrutan IPv4.
+- Por esta razón se utiliza el **Session Pooler IPv4** (`aws-0-us-east-2.pooler.supabase.com:5432` con usuario `postgres.<project-id>`), manteniendo compatibilidad total con `Npgsql`, SSL obligatorio, transacciones y consultas preparadas.
+
+### 5. Sesiones Persistidas en Base de Datos (`sesiones_activas`)
+- Aunque un token JWT *stateless* es común en APIs públicas, en un sistema clínico interno se eligió validar un `UUID` de sesión (`X-Session-Id`) contra `sesiones_activas` en cada petición `/api/*`.
+- **Motivo:** permite **revocación inmediata real**. Si un Administrador ejecuta *"Forzar cierre de sesión"*, da de baja lógica a un usuario (`activo = false`) o expira el temporizador de inactividad (`TIMEOUT`), la sesión queda bloqueada al instante en el servidor.
+
+### 6. Interfaz Clínica Responsiva (PC y Celular) sin Estética Genérica
+- **Diseño adaptable sin dependencias Node/npm:** construida en HTML5, CSS3 con variables y módulos ES6 servidos directamente por Kestrel desde `wwwroot/`.
+  - **Escritorio (`>= 1024px`):** barra lateral izquierda fija (`248px`), barra superior delgada con rol y cierre de sesión, cuadrículas de 2 a 4 columnas y vista dividida en la bandeja del doctor.
+  - **Celular y Tablet (`< 1024px`):** la barra lateral se transforma en un *drawer* deslizable activado desde la barra superior, los formularios pasan a 1 columna y las tablas se encapsulan en contenedores `.table-wrap` con desplazamiento horizontal controlado para evitar desbordamientos del viewport.
+- **Disciplina UI/UX clínica:** paleta sobria (`#F8FAFC`, `#FFFFFF`, borde `#E2E8F0`, texto `#0F172A` / `#475569` y acento único Teal clínico `#0D9488`), tipografía `Inter`, cero emojis (solo SVG monocromáticos), cero gradientes llamativos y cero texto de relleno.
+
+### 7. Protecciones contra Errores de Usuario ("Capa 8")
+- **Inactividad automática (60 segundos):** escucha eventos de ratón, teclado, toque y desplazamiento; a los 50 segundos muestra un modal con cuenta regresiva de 10 segundos (*"Sesión por expirar"*) y botón *"Continuar"*; si llega a 0, llama a `/api/auth/timeout`, registra `TIMEOUT` en auditoría y redirige al login.
+- **Doble confirmación:** modal obligatorio antes de desactivar usuarios, forzar cierres de sesión o migrar citas a MongoDB.
+- **Bloqueo contra doble clic:** utilidad `withLock` que deshabilita botones asíncronos mostrando *"Procesando..."* hasta concluir la petición.
+- **Aislamiento de excepciones:** `GlobalExceptionMiddleware` captura `NpgsqlException`, `PostgresException`, `MongoException` y reglas de negocio, respondiendo mensajes claros en español sin exponer *stack traces* ni detalles sensibles.
+
+---
+
+## Estructura del Proyecto
+
+```text
+Base2000/
+├── .gitignore
+├── README.md
+├── VetClinic.slnx
+├── sql/
+│   ├── 01_schema.sql                  # Esquema relacional PostgreSQL (15 tablas)
+│   ├── 02_seed.sql                    # Script SQL de referencia de catálogos
+│   └── 03_mongo_init.js               # Colecciones e índices para MongoDB Atlas
+└── src/
+    └── VetClinic.Web/
+        ├── VetClinic.Web.csproj       # .NET 10 + Npgsql, Dapper, MongoDB.Driver, BCrypt.Net-Next
+        ├── Program.cs                 # Arranque Kestrel, DI, middlewares e inicialización DB
+        ├── appsettings.json           # Plantilla sin credenciales
+        ├── appsettings.Development.json # Credenciales locales (excluido en .gitignore)
+        ├── Configuration/
+        │   └── DatabaseSettings.cs
+        ├── Data/
+        │   ├── PostgresConnectionFactory.cs
+        │   ├── MongoContext.cs
+        │   └── DatabaseInitializer.cs # Crea tablas, índices Mongo y datos semilla idempotentes
+        ├── Models/
+        │   ├── AuthModels.cs
+        │   ├── ClinicModels.cs
+        │   ├── AdminModels.cs
+        │   └── MongoModels.cs
+        ├── Services/
+        │   ├── AuditService.cs
+        │   ├── AuthService.cs
+        │   ├── ReceptionService.cs
+        │   ├── DoctorService.cs
+        │   ├── MonitorService.cs
+        │   ├── MigrationService.cs
+        │   └── BackupService.cs
+        ├── Middleware/
+        │   ├── GlobalExceptionMiddleware.cs
+        │   └── SessionAuthMiddleware.cs
+        ├── Controllers/
+        │   ├── AuthController.cs
+        │   ├── ReceptionController.cs
+        │   ├── DoctorController.cs
+        │   └── AdminController.cs
+        └── wwwroot/
+            ├── index.html
+            ├── css/app.css
+            └── js/
+                ├── api.js
+                ├── app.js
+                ├── icons.js
+                ├── inactivity.js
+                ├── ui.js
+                └── views/
+                    ├── login.js
+                    ├── reception.js
+                    ├── doctor.js
+                    └── admin.js
+```
+
+---
+
+## Roles y Módulos
+
+| Rol | Módulos y Capacidades |
+| --- | --- |
+| **Recepcionista** | Agenda del día con filtro por veterinario, validación anti-empalmes (`±30 min`), alta rápida de dueños y mascotas, cambio de estado (`En espera`, `En consulta`, `Cancelada`) y registro de pagos (`Efectivo`, `Tarjeta`, `Transferencia`). |
+| **Doctor** | Bandeja filtrada exclusivamente por su `veterinario_id`, consulta de historial clínico previo de la mascota en MongoDB Atlas (`expedientes_clinicos`), captura de diagnóstico, notas clínicas, recetas médicas y servicios aplicados, marcando la cita como `Finalizada`. |
+| **Admin (DBA)** | 5 módulos en barra lateral: **Monitor de Conexión** (ping/latencia en ms y métricas SQL vs NoSQL), **Control de Acceso y Sesiones** (CRUD con baja lógica, bloqueo de auto-desactivación y cierre forzado de sesiones activas), **Auditoría** (filtros por fecha/usuario/BD y exportación CSV), **Migración SQL -> NoSQL** y **Respaldo (Backup)** en archivo `.zip` completo. |
+
+---
+
+## Configuración y Ejecución
+
+### 1. Requisitos previos
+- [.NET 10 SDK](https://dotnet.microsoft.com/) (`10.0.x`)
+- Proyecto en **Supabase (PostgreSQL)** y clúster en **MongoDB Atlas** (`veterinaria_db`)
+
+### 2. Configurar credenciales locales
+Crea `src/VetClinic.Web/appsettings.Development.json` (archivo ignorado por `.gitignore` para evitar exponer secretos en GitHub):
+
+```json
+{
+  "ConnectionStrings": {
+    "SupabasePostgres": "Host=aws-0-us-east-2.pooler.supabase.com;Port=5432;Database=postgres;Username=postgres.<PROJECT_ID>;Password=<PASSWORD>;SSL Mode=Require;Trust Server Certificate=true;Timeout=15;Command Timeout=30;",
+    "MongoAtlas": "mongodb+srv://<USER>:<PASSWORD>@<CLUSTER>.mongodb.net/?retryWrites=true&w=majority&appName=Veterinaria"
+  },
+  "MongoDatabase": {
+    "DatabaseName": "veterinaria_db",
+    "ExpedientesCollection": "expedientes_clinicos",
+    "AuditoriaCollection": "auditoria_logs"
+  }
+}
+```
+
+### 3. Compilar y ejecutar
+```bash
+dotnet restore VetClinic.slnx
+dotnet build VetClinic.slnx
+dotnet run --project src/VetClinic.Web/VetClinic.Web.csproj --urls http://localhost:5080 --environment Development
+```
+
+Al iniciar por primera vez, `DatabaseInitializer` verifica de forma idempotente:
+1. Las 15 tablas en Supabase (`sql/01_schema.sql`).
+2. Las colecciones `expedientes_clinicos` (índice único en `cita_sql_id`, índice en `mascota.sql_id`) y `auditoria_logs` en MongoDB Atlas.
+3. Datos iniciales y usuarios internos (con contraseñas cifradas con BCrypt).
+
+### 4. Credenciales de prueba sembradas
+
+| Rol | Correo electrónico | Contraseña |
+| --- | --- | --- |
+| **Admin** | `admin@vetclinic.local` | `Admin123!` |
+| **Recepcionista** | `recepcion@vetclinic.local` | `Recep123!` |
+| **Doctor (Dra. Sofía Martínez)** | `sofia.martinez@vetclinic.local` | `Doctor123!` |
+| **Doctor (Dr. Alejandro Ruiz)** | `alejandro.ruiz@vetclinic.local` | `Doctor123!` |
+
+---
+
+## Verificación y Pruebas Realizadas
+
+- **Compilación `.NET 10`:** `dotnet build VetClinic.slnx` completado con `0` errores y `0` advertencias.
+- **Pruebas end-to-end contra bases reales en la nube:**
+  - Aislamiento estricto por rol (`401` ante acceso cruzado o credenciales inválidas).
+  - Monitor de conexión en vivo con latencia medida hacia Supabase PostgreSQL y MongoDB Atlas.
+  - Alta de dueños/mascotas, creación de citas y rechazo `409 Conflict` ante empalmes de horario (`±30 min`).
+  - Consulta de historial previo en MongoDB desde la bandeja del doctor y cierre clínico con recetas y servicios.
+  - Migración SQL → NoSQL de citas finalizadas verificando la inserción en `expedientes_clinicos` y actualización `migrado_nosql = true`.
+  - Baja lógica (`activo = false`), bloqueo de auto-desactivación del Admin, cierre forzado de sesión activa y cierre por inactividad (`TIMEOUT`).
+  - Consulta de auditoría, exportación CSV y generación de respaldo `.zip` completo (19 archivos JSON + `manifest.json`) registrado en `historial_backups`.
+- **Verificación visual responsiva en navegador:** validado en escritorio (`1440×900`) y móvil (`390×844`) confirmando cero errores de consola, drawer móvil funcional y contención de tablas sin desbordamiento horizontal.

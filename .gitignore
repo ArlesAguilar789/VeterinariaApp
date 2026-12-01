@@ -1,11 +1,19 @@
-# Build outputs
+# .NET build artifacts
 bin/
 obj/
-
-# User-specific files
+out/
 .vs/
 *.user
 *.suo
+*.cache
 
-# OS-generated files
+# Credentials & local secrets
+appsettings.Development.json
+**/appsettings.Development.json
+*.env
+
+# Generated backups / archives / logs
+*.zip
+*.log
 .DS_Store
+Thumbs.db
