@@ -72,7 +72,10 @@ public sealed class AuthService
         };
     }
 
-    public async Task<UserSessionContext?> ValidateSessionAsync(Guid sessionId, CancellationToken ct = default)
+    public async Task<UserSessionContext?> ValidateSessionAsync(
+        Guid sessionId,
+        bool touchActivity = true,
+        CancellationToken ct = default)
     {
         await using var conn = await _pg.OpenConnectionAsync(ct);
 
@@ -88,17 +91,44 @@ public sealed class AuthService
               LEFT JOIN veterinarios v ON v.id = u.veterinario_id
               WHERE s.id = @SessionId
                 AND s.activa = TRUE
-                AND u.activo = TRUE;",
+                AND u.activo = TRUE
+                AND s.ultima_actividad > NOW() - INTERVAL '70 seconds';",
             new { SessionId = sessionId });
 
         if (ctx is not null)
         {
-            await conn.ExecuteAsync(
-                "UPDATE sesiones_activas SET ultima_actividad = NOW() WHERE id = @SessionId;",
-                new { SessionId = sessionId });
+            if (touchActivity)
+            {
+                await conn.ExecuteAsync(
+                    "UPDATE sesiones_activas SET ultima_actividad = NOW() WHERE id = @SessionId;",
+                    new { SessionId = sessionId });
+            }
+            return ctx;
         }
 
-        return ctx;
+        var expired = await conn.QueryFirstOrDefaultAsync<(int UserId, string Email, string Rol)>(
+            @"UPDATE sesiones_activas s
+              SET activa = FALSE
+              FROM usuarios u
+              WHERE s.usuario_id = u.id
+                AND s.id = @SessionId
+                AND s.activa = TRUE
+                AND s.ultima_actividad <= NOW() - INTERVAL '70 seconds'
+              RETURNING u.id AS UserId, u.email AS Email, u.rol AS Rol;",
+            new { SessionId = sessionId });
+
+        if (expired != default)
+        {
+            await _audit.LogAsync(
+                expired.UserId,
+                expired.Rol,
+                "Sistema",
+                "TIMEOUT",
+                $"Sesión expirada en servidor por inactividad (>70s) de {expired.Email} (Sesión: {sessionId}).",
+                ct);
+        }
+
+        return null;
     }
 
     public async Task LogoutAsync(UserSessionContext ctx, bool isTimeout, CancellationToken ct = default)
@@ -332,12 +362,18 @@ public sealed class AuthService
               FROM sesiones_activas s
               INNER JOIN usuarios u ON u.id = s.usuario_id
               WHERE s.activa = TRUE
+                AND s.ultima_actividad > NOW() - INTERVAL '70 seconds'
               ORDER BY s.ultima_actividad DESC;");
         return rows.ToList();
     }
 
     public async Task ForceLogoutAsync(Guid sessionId, UserSessionContext actor, CancellationToken ct = default)
     {
+        if (sessionId == actor.SessionId)
+        {
+            throw new InvalidOperationException("Use Cerrar sesión para terminar su sesión actual.");
+        }
+
         await using var conn = await _pg.OpenConnectionAsync(ct);
 
         var targetEmail = await conn.ExecuteScalarAsync<string?>(

@@ -34,6 +34,7 @@ public sealed class GlobalExceptionMiddleware
         {
             ArgumentException argEx => (HttpStatusCode.BadRequest, argEx.Message),
             InvalidOperationException invEx => (HttpStatusCode.Conflict, invEx.Message),
+            ForbiddenAccessException forbEx => (HttpStatusCode.Forbidden, forbEx.Message),
             UnauthorizedAccessException authEx => (HttpStatusCode.Unauthorized, authEx.Message),
             KeyNotFoundException notFoundEx => (HttpStatusCode.NotFound, notFoundEx.Message),
             PostgresException pgEx when pgEx.SqlState == "23505" =>

@@ -3,12 +3,16 @@ import { icon } from './icons.js';
 
 let idleTimeout = null;
 let countdownInterval = null;
+let trailingPingTimeout = null;
 let warningActive = false;
 let activeCallback = null;
 let listenersBound = false;
+let lastPingSentAt = 0;
+let pingInFlight = false;
 
 const WARN_AFTER_MS = 50_000;
 const COUNTDOWN_SEC = 10;
+const HEARTBEAT_INTERVAL_MS = 20_000;
 
 function resetTimer() {
   if (!activeCallback || warningActive) return;
@@ -16,9 +20,42 @@ function resetTimer() {
   idleTimeout = setTimeout(showWarningModal, WARN_AFTER_MS);
 }
 
+async function sendActivityHeartbeat() {
+  if (!activeCallback || warningActive || pingInFlight) return;
+  pingInFlight = true;
+  lastPingSentAt = Date.now();
+  try {
+    await api.post('/api/auth/ping');
+  } catch {
+    // Si la sesión ya venció o se cerró, api.js dispara el handler de salida.
+  } finally {
+    pingInFlight = false;
+  }
+}
+
+function scheduleServerHeartbeat() {
+  if (!activeCallback || warningActive) return;
+  const elapsed = Date.now() - lastPingSentAt;
+  if (elapsed >= HEARTBEAT_INTERVAL_MS) {
+    clearTimeout(trailingPingTimeout);
+    trailingPingTimeout = null;
+    sendActivityHeartbeat();
+    return;
+  }
+
+  if (!trailingPingTimeout) {
+    trailingPingTimeout = setTimeout(() => {
+      trailingPingTimeout = null;
+      sendActivityHeartbeat();
+    }, HEARTBEAT_INTERVAL_MS - elapsed);
+  }
+}
+
 function showWarningModal() {
   if (warningActive || !activeCallback) return;
   warningActive = true;
+  clearTimeout(trailingPingTimeout);
+  trailingPingTimeout = null;
   let remaining = COUNTDOWN_SEC;
 
   const root = document.getElementById('inactivity-root');
@@ -41,9 +78,7 @@ function showWarningModal() {
       stopCountdown();
       root.innerHTML = '';
       warningActive = false;
-      try {
-        await api.post('/api/auth/ping');
-      } catch { }
+      await sendActivityHeartbeat();
       resetTimer();
     });
 
@@ -81,12 +116,15 @@ async function triggerTimeout() {
 }
 
 function onActivity() {
+  if (!activeCallback || warningActive) return;
   resetTimer();
+  scheduleServerHeartbeat();
 }
 
 export function startInactivityGuard(onTimeout) {
   stopInactivityGuard();
   activeCallback = onTimeout;
+  lastPingSentAt = Date.now();
 
   if (!listenersBound) {
     ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'].forEach((evt) => {
@@ -103,6 +141,8 @@ export function stopInactivityGuard() {
   warningActive = false;
   clearTimeout(idleTimeout);
   idleTimeout = null;
+  clearTimeout(trailingPingTimeout);
+  trailingPingTimeout = null;
   stopCountdown();
   const root = document.getElementById('inactivity-root');
   if (root) root.innerHTML = '';

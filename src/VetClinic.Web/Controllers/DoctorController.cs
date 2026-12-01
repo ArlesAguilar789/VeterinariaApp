@@ -27,7 +27,7 @@ public sealed class DoctorController : ControllerBase
     {
         var session = HttpContext.RequireRole("Doctor");
         var vetId = session.VeterinarioId
-            ?? throw new UnauthorizedAccessException("Su usuario de Doctor no tiene un veterinario asignado.");
+            ?? throw new ForbiddenAccessException("Su usuario de Doctor no tiene un veterinario asignado.");
 
         var queue = await _doctor.GetDoctorQueueAsync(vetId, incluirFinalizadas, ct);
         return Ok(queue);
@@ -52,7 +52,7 @@ public sealed class DoctorController : ControllerBase
     {
         var session = HttpContext.RequireRole("Doctor");
         var vetId = session.VeterinarioId
-            ?? throw new UnauthorizedAccessException("Su usuario de Doctor no tiene un veterinario asignado.");
+            ?? throw new ForbiddenAccessException("Su usuario de Doctor no tiene un veterinario asignado.");
 
         var detalle = await _doctor.GetCitaDetalleAsync(id, vetId, ct);
         return Ok(detalle);
@@ -63,7 +63,7 @@ public sealed class DoctorController : ControllerBase
     {
         var session = HttpContext.RequireRole("Doctor");
         var vetId = session.VeterinarioId
-            ?? throw new UnauthorizedAccessException("Su usuario de Doctor no tiene un veterinario asignado.");
+            ?? throw new ForbiddenAccessException("Su usuario de Doctor no tiene un veterinario asignado.");
 
         await _doctor.FinalizarCitaAsync(id, vetId, req, session, ct);
         return Ok(new { message = "Consulta guardada y marcada como Finalizada." });

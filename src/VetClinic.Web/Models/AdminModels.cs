@@ -15,6 +15,7 @@ public sealed class MonitorDashboardDto
     public ConnectionStatusDto Mongo { get; set; } = new();
     public int CitasHoy { get; set; }
     public int UsuariosActivos { get; set; }
+    public int SesionesActivas { get; set; }
     public long RegistrosSql { get; set; }
     public long DocumentosNoSql { get; set; }
     public int PendientesMigrar { get; set; }

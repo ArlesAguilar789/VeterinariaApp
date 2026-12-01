@@ -73,7 +73,8 @@ function updateMonitorDom(data) {
   setText('mongo-message', data.mongo.connected ? 'Operativo' : 'Inactivo');
 
   setText('m-citas', String(data.citasHoy));
-  setText('m-sesiones', String(data.usuariosActivos));
+  setText('m-usuarios', String(data.usuariosActivos));
+  setText('m-sesiones-sub', `Sesiones activas: ${data.sesionesActivas}`);
   setText('m-sql', String(data.registrosSql));
   setText('m-nosql', String(data.documentosNoSql));
   setText('m-pendientes', `Pendientes de migrar: ${data.pendientesMigrar}`);
@@ -119,8 +120,9 @@ async function renderMonitor(container) {
         <div id="m-citas" class="metric-value">${data.citasHoy}</div>
       </div>
       <div class="metric-card">
-        <div class="metric-label">Sesiones activas ${icon('users')}</div>
-        <div id="m-sesiones" class="metric-value">${data.usuariosActivos}</div>
+        <div class="metric-label">Usuarios activos ${icon('users')}</div>
+        <div id="m-usuarios" class="metric-value">${data.usuariosActivos}</div>
+        <div id="m-sesiones-sub" class="metric-sub">Sesiones activas: ${data.sesionesActivas}</div>
       </div>
       <div class="metric-card">
         <div class="metric-label">Registros SQL ${icon('database')}</div>
@@ -282,9 +284,11 @@ async function renderAcceso(container, state) {
                     <td class="cell-sub">${escapeHtml(formatDateTime(s.inicioSesion))}</td>
                     <td class="cell-sub">${escapeHtml(formatDateTime(s.ultimaActividad))}</td>
                     <td>
-                      <button class="btn btn-sm btn-danger js-force-logout" data-id="${s.id}" data-email="${escapeHtml(s.email)}">
-                        Forzar cierre de sesión
-                      </button>
+                      ${s.id === state.session.sessionId
+                        ? '<span class="cell-sub">—</span>'
+                        : `<button class="btn btn-sm btn-danger js-force-logout" data-id="${s.id}" data-email="${escapeHtml(s.email)}">
+                             Forzar cierre de sesión
+                           </button>`}
                     </td>
                   </tr>
                 `).join('')}

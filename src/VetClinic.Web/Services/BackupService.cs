@@ -97,6 +97,7 @@ public sealed class BackupService
             {
                 generated_at_utc = DateTime.UtcNow,
                 generated_by = actor.Email,
+                security_note = "postgres/usuarios.json omite password_hash por seguridad; tras una restauracion sera necesario restablecer contrasenas o generar un respaldo cifrado.",
                 postgres_tables = tableCounts,
                 mongodb_collections = new
                 {

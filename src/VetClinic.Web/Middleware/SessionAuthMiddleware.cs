@@ -32,7 +32,8 @@ public sealed class SessionAuthMiddleware
             return;
         }
 
-        var session = await authService.ValidateSessionAsync(sessionId, context.RequestAborted);
+        var touchActivity = !path.Equals("/api/admin/monitor", StringComparison.OrdinalIgnoreCase);
+        var session = await authService.ValidateSessionAsync(sessionId, touchActivity, context.RequestAborted);
         if (session is null)
         {
             await WriteUnauthorizedAsync(context, "Su sesión ha expirado o fue cerrada por un administrador.");
@@ -64,7 +65,7 @@ public static class HttpContextSessionExtensions
         var session = httpContext.GetRequiredSession();
         if (!roles.Contains(session.Rol, StringComparer.OrdinalIgnoreCase))
         {
-            throw new UnauthorizedAccessException("No cuenta con permisos para acceder a este módulo.");
+            throw new ForbiddenAccessException("No cuenta con permisos para acceder a este módulo.");
         }
         return session;
     }

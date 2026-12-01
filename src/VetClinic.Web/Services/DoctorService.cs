@@ -1,6 +1,7 @@
 using Dapper;
 using MongoDB.Driver;
 using VetClinic.Web.Data;
+using VetClinic.Web.Middleware;
 using VetClinic.Web.Models;
 
 namespace VetClinic.Web.Services;
@@ -94,7 +95,14 @@ public sealed class DoctorService
                      c.estado,
                      c.diagnostico,
                      c.notas_clinicas,
-                     c.migrado_nosql
+                     c.migrado_nosql,
+                     COALESCE((SELECT SUM(cs.cantidad * s.precio_base)
+                               FROM cita_servicio cs
+                               INNER JOIN servicios s ON s.id = cs.servicio_id
+                               WHERE cs.cita_id = c.id), 0) AS TotalServicios,
+                     COALESCE((SELECT SUM(p.monto_total)
+                               FROM pagos p
+                               WHERE p.cita_id = c.id), 0) AS TotalPagado
               FROM citas c
               INNER JOIN mascotas m ON m.id = c.mascota_id
               INNER JOIN duenos d ON d.id = m.dueno_id
@@ -111,7 +119,7 @@ public sealed class DoctorService
 
         if (cita.VeterinarioId != veterinarioId)
         {
-            throw new UnauthorizedAccessException("Esta cita pertenece a otro veterinario.");
+            throw new ForbiddenAccessException("Esta cita pertenece a otro veterinario.");
         }
 
         var recetas = (await conn.QueryAsync<RecetaDetalleDto>(
@@ -172,7 +180,7 @@ public sealed class DoctorService
 
             if (citaInfo.VeterinarioId != veterinarioId)
             {
-                throw new UnauthorizedAccessException("No tiene autorización para atender esta cita.");
+                throw new ForbiddenAccessException("No tiene autorización para atender esta cita.");
             }
 
             if (citaInfo.Estado == "Cancelada")

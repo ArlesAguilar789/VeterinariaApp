@@ -5,6 +5,7 @@ using Dapper;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using VetClinic.Web.Data;
+using VetClinic.Web.Middleware;
 using VetClinic.Web.Models;
 
 namespace VetClinic.Web.Services;
@@ -77,11 +78,11 @@ public sealed class QueryService
         var allowed = GetAllowedDatasetIds(actor.Rol);
         if (!allowed.Contains(dataset))
         {
-            throw new UnauthorizedAccessException("Su rol no tiene permiso para consultar esta categoría de datos.");
+            throw new ForbiddenAccessException("Su rol no tiene permiso para consultar esta categoría de datos.");
         }
 
         int? effectiveVetId = actor.Rol == "Doctor"
-            ? actor.VeterinarioId ?? throw new UnauthorizedAccessException("Usuario Doctor sin veterinario asignado.")
+            ? actor.VeterinarioId ?? throw new ForbiddenAccessException("Usuario Doctor sin veterinario asignado.")
             : req.VeterinarioId;
 
         var desdeUtc = req.FechaDesde?.Date is DateTime d1
@@ -128,7 +129,7 @@ public sealed class QueryService
     {
         return RoleAllowedDatasets.TryGetValue(rol, out var ids)
             ? ids
-            : throw new UnauthorizedAccessException("Rol sin acceso a consultas.");
+            : throw new ForbiddenAccessException("Rol sin acceso a consultas.");
     }
 
     private async Task<VisualQueryResultDto> QueryCitasAsync(

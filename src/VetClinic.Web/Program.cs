@@ -1,4 +1,5 @@
 using Dapper;
+using Microsoft.AspNetCore.Mvc;
 using VetClinic.Web.Configuration;
 using VetClinic.Web.Data;
 using VetClinic.Web.Middleware;
@@ -24,8 +25,11 @@ builder.Services.AddScoped<MigrationService>();
 builder.Services.AddScoped<BackupService>();
 builder.Services.AddScoped<CatalogService>();
 builder.Services.AddScoped<QueryService>();
+builder.Services.AddHostedService<SessionCleanupBackgroundService>();
 
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .ConfigureApiBehaviorOptions(o => o.InvalidModelStateResponseFactory = _ =>
+        new BadRequestObjectResult(new { error = "Parámetros inválidos en la solicitud." }));
 
 var app = builder.Build();
 
@@ -37,7 +41,15 @@ using (var scope = app.Services.CreateScope())
 
 app.UseMiddleware<GlobalExceptionMiddleware>();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx =>
+    {
+        ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+        ctx.Context.Response.Headers.Pragma = "no-cache";
+        ctx.Context.Response.Headers.Expires = "0";
+    }
+});
 app.UseMiddleware<SessionAuthMiddleware>();
 app.MapControllers();
 app.MapFallbackToFile("index.html");

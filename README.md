@@ -48,9 +48,10 @@ flowchart TD
 - El host directo de Supabase (`db.<project-id>.supabase.co`) resuelve únicamente a direcciones IPv6 (`AAAA`), lo cual falla en redes locales que solo enrutan IPv4.
 - Por esta razón se utiliza el **Session Pooler IPv4** (`aws-0-us-east-2.pooler.supabase.com:5432` con usuario `postgres.<project-id>`), manteniendo compatibilidad total con `Npgsql`, SSL obligatorio, transacciones y consultas preparadas.
 
-### 5. Sesiones Persistidas en Base de Datos (`sesiones_activas`)
+### 5. Sesiones Persistidas y Expiración en Servidor (`sesiones_activas`)
 - Aunque un token JWT *stateless* es común en APIs públicas, en un sistema clínico interno se eligió validar un `UUID` de sesión (`X-Session-Id`) contra `sesiones_activas` en cada petición `/api/*`.
-- **Motivo:** permite **revocación inmediata real**. Si un Administrador ejecuta *"Forzar cierre de sesión"*, da de baja lógica a un usuario (`activo = false`) o expira el temporizador de inactividad (`TIMEOUT`), la sesión queda bloqueada al instante en el servidor.
+- **Motivo:** permite **revocación inmediata real** y **expiración garantizada en el servidor**. Si un Administrador ejecuta *"Forzar cierre de sesión"* (bloqueando el auto-cierre sobre su propia sesión actual), da de baja lógica a un usuario (`activo = false`), o transcurren más de **70 segundos** sin actividad ni *heartbeat* (`POST /api/auth/ping` emitido cada ~20 s mientras haya actividad de ratón/teclado en el navegador), `AuthService.ValidateSessionAsync` y `SessionCleanupBackgroundService` (cada 60 s) marcan `activa = FALSE` y registran `TIMEOUT` en `auditoria`.
+- **Separación `401` vs `403`:** una sesión ausente o expirada responde `401 Unauthorized` y redirige al login; una falta de permisos por rol o pertenencia de cita lanza `ForbiddenAccessException` (`403 Forbidden`) mostrando alerta sin expulsar al usuario.
 
 ### 6. Interfaz Clínica Responsiva (PC y Celular) sin Estética Genérica
 - **Diseño adaptable sin dependencias Node/npm:** construida en HTML5, CSS3 con variables y módulos ES6 servidos directamente por Kestrel desde `wwwroot/`.
@@ -62,7 +63,8 @@ flowchart TD
 - **Inactividad automática (60 segundos):** escucha eventos de ratón, teclado, toque y desplazamiento; a los 50 segundos muestra un modal con cuenta regresiva de 10 segundos (*"Sesión por expirar"*) y botón *"Continuar"*; si llega a 0, llama a `/api/auth/timeout`, registra `TIMEOUT` en auditoría y redirige al login.
 - **Doble confirmación:** modal obligatorio antes de desactivar usuarios, eliminar registros, forzar cierres de sesión o migrar citas a MongoDB.
 - **Bloqueo contra doble clic:** utilidad `withLock` que deshabilita botones asíncronos mostrando *"Procesando..."* hasta concluir la petición.
-- **Aislamiento de excepciones:** `GlobalExceptionMiddleware` captura `NpgsqlException`, `PostgresException`, `MongoException` y reglas de negocio, respondiendo mensajes claros en español sin exponer *stack traces* ni detalles sensibles.
+- **Aislamiento de excepciones:** `GlobalExceptionMiddleware` captura `NpgsqlException`, `PostgresException`, `MongoException`, errores de validación (`InvalidModelStateResponseFactory`) y reglas de negocio, respondiendo mensajes claros en español sin exponer *stack traces* ni detalles sensibles.
+- **Respaldos seguros sin contraseñas en texto claro:** el archivo `.zip` exportado por `BackupService` omite `password_hash` en `postgres/usuarios.json` (documentado en `manifest.json`), por lo que tras una restauración lógica es necesario restablecer contraseñas o implementar cifrado sobre el `.zip` si se requiere respaldo completo de credenciales.
 
 ### 8. Constructor Visual de Consultas Sin SQL (`QueryService`)
 - En lugar de exponer un editor SQL abierto (riesgoso para usuarios no técnicos y vulnerable a errores), el módulo **Consultas** ofrece **accesos rápidos de 1 clic** y filtros visuales contextuales (fechas, doctor, especie, raza dependiente, sexo, estado, método de pago, medicamento, servicio y búsqueda por texto).
@@ -109,8 +111,10 @@ Base2000/
         │   ├── MigrationService.cs
         │   ├── BackupService.cs
         │   ├── CatalogService.cs
-        │   └── QueryService.cs
+        │   ├── QueryService.cs
+        │   └── SessionCleanupBackgroundService.cs
         ├── Middleware/
+        │   ├── ForbiddenAccessException.cs
         │   ├── GlobalExceptionMiddleware.cs
         │   └── SessionAuthMiddleware.cs
         ├── Controllers/

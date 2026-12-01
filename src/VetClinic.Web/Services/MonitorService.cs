@@ -27,6 +27,7 @@ public sealed class MonitorService
 
         int citasHoy = 0;
         int usuariosActivos = 0;
+        int sesionesActivas = 0;
         long registrosSql = 0;
         int pendientesMigrar = 0;
         long documentosNoSql = 0;
@@ -41,7 +42,15 @@ public sealed class MonitorService
                 "SELECT COUNT(*) FROM citas WHERE fecha_hora >= @Start AND fecha_hora < @End;",
                 new { Start = startUtc, End = endUtc });
             usuariosActivos = await conn.ExecuteScalarAsync<int>(
-                "SELECT COUNT(*) FROM sesiones_activas WHERE activa = TRUE;");
+                @"SELECT COUNT(DISTINCT usuario_id)
+                  FROM sesiones_activas
+                  WHERE activa = TRUE
+                    AND ultima_actividad > NOW() - INTERVAL '70 seconds';");
+            sesionesActivas = await conn.ExecuteScalarAsync<int>(
+                @"SELECT COUNT(*)
+                  FROM sesiones_activas
+                  WHERE activa = TRUE
+                    AND ultima_actividad > NOW() - INTERVAL '70 seconds';");
             pendientesMigrar = await conn.ExecuteScalarAsync<int>(
                 "SELECT COUNT(*) FROM citas WHERE estado = 'Finalizada' AND migrado_nosql = FALSE;");
             registrosSql = await conn.ExecuteScalarAsync<long>(
@@ -67,6 +76,7 @@ public sealed class MonitorService
             Mongo = mongoStatus,
             CitasHoy = citasHoy,
             UsuariosActivos = usuariosActivos,
+            SesionesActivas = sesionesActivas,
             RegistrosSql = registrosSql,
             DocumentosNoSql = documentosNoSql,
             PendientesMigrar = pendientesMigrar
