@@ -1,0 +1,187 @@
+@page "/"
+@using Microsoft.EntityFrameworkCore
+@using VeterinariaApp.Models
+@using VeterinariaApp.Services
+@using Microsoft.AspNetCore.Components.Authorization
+
+<style>
+    .auth-split-screen {
+        position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+        display: grid; grid-template-columns: 1.1fr 0.9fr;
+        background: #FFFFFF; font-family: var(--font-sans);
+    }
+    .auth-aside {
+        background-color: #0F172A;
+        background-image: radial-gradient(rgba(255,255,255,0.06) 1px, transparent 1px);
+        background-size: 24px 24px;
+        color: #F8FAFC; padding: 56px;
+        display: flex; flex-direction: column; justify-content: space-between;
+        border-right: 1px solid #1E293B;
+    }
+    .auth-form-stage {
+        display: flex; flex-direction: column; justify-content: center; align-items: center;
+        padding: 48px; background: #FFFFFF;
+    }
+    .auth-card { width: 100%; max-width: 380px; }
+    .spec-grid {
+        display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+        border-top: 1px solid rgba(255,255,255,0.1); padding-top: 24px;
+    }
+    .spec-item-lbl { font-size: 10px; font-family: monospace; color: #64748B; text-transform: uppercase; letter-spacing: 1px; }
+    .spec-item-val { font-size: 12.5px; font-weight: 600; color: #E2E8F0; margin-top: 4px; }
+</style>
+
+<div class="auth-split-screen">
+    <!-- Panel Izquierdo: Identidad Arquitectónica -->
+    <aside class="auth-aside">
+        <div style="display:flex; align-items:center; gap:14px;">
+            <img src="/images/LOGOVET.png" alt="Logo" style="width:44px; height:44px; border-radius:10px; object-fit:cover; border:1px solid rgba(255,255,255,0.15);" onerror="this.style.display='none'" />
+            <div>
+                <div style="font-size:15px; font-weight:800; letter-spacing:0.5px;">MATA SANOS</div>
+                <div style="font-size:11px; color:#94A3B8; font-family:monospace;">PLATAFORMA CLÍNICA HÍBRIDA</div>
+            </div>
+        </div>
+
+        <div style="max-width: 460px;">
+            <div style="font-size:11px; font-family:monospace; color:#38BDF8; text-transform:uppercase; letter-spacing:1.5px; margin-bottom:12px;">
+                ARQUITECTURA DISTRIBUIDA
+            </div>
+            <h1 style="font-size:32px; font-weight:800; line-height:1.2; letter-spacing:-0.5px; color:#FFFFFF; margin-bottom:16px;">
+                Gestión veterinaria con control criptográfico de terminales.
+            </h1>
+            <p style="font-size:14px; line-height:1.6; color:#94A3B8;">
+                El acceso a los módulos operativos se asigna automáticamente según las credenciales registradas en el motor relacional y la validación de hardware en MongoDB.
+            </p>
+        </div>
+
+        <div class="spec-grid">
+            <div>
+                <div class="spec-item-lbl">MOTOR TRANSACCIONAL</div>
+                <div class="spec-item-val">SQL Server · EF Core 10</div>
+            </div>
+            <div>
+                <div class="spec-item-lbl">AUDITORÍA Y BIOMETRÍA</div>
+                <div class="spec-item-val">MongoDB BSON Engine</div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Panel Derecho: Autenticación -->
+    <main class="auth-form-stage">
+        <div class="auth-card">
+            <div style="margin-bottom: 32px;">
+                <h2 style="font-size:22px; font-weight:800; color:#0F172A; letter-spacing:-0.3px;">Autenticación de Operador</h2>
+                <p style="font-size:13px; color:#64748B; margin-top:6px;">
+                    Ingrese su cuenta institucional para inicializar su entorno de trabajo correspondiente.
+                </p>
+            </div>
+
+            @if (!string.IsNullOrEmpty(errorMessage))
+            {
+                <div style="background:#FEF2F2; border:1px solid #FECACA; color:#991B1B; padding:12px 14px; border-radius:6px; font-size:12.5px; font-weight:500; margin-bottom:20px;">
+                    @errorMessage
+                </div>
+            }
+
+            <div class="input-block" style="margin-bottom: 18px;">
+                <label class="input-label">Identificador / Correo Electrónico</label>
+                <input type="email" class="input-field" placeholder="operador@clinica.com" @bind="email" @bind:event="oninput" />
+            </div>
+
+            <div class="input-block" style="margin-bottom: 24px;">
+                <label class="input-label">Clave de Acceso</label>
+                <input type="password" class="input-field" placeholder="••••••••••••" @bind="password" @onkeyup="VerificarEnter" />
+            </div>
+
+            <button class="btn-corp dark" style="width:100%; height:42px;" @onclick="IntentarLogin" disabled="@procesando">
+                @if (procesando)
+                {
+                    <span>Verificando credenciales y terminal...</span>
+                }
+                else
+                {
+                    <span>Iniciar Sesión en Terminal</span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+                }
+            </button>
+
+            <div style="margin-top:28px; padding-top:20px; border-top:1px solid #E2E8F0; display:flex; justify-content:space-between; font-size:11px; color:#94A3B8; font-family:monospace;">
+                <span>TERMINAL: @Environment.MachineName</span>
+                <span>TLS / LOCAL</span>
+            </div>
+        </div>
+    </main>
+</div>
+
+@code {
+    private string email = "";
+    private string password = "";
+    private string errorMessage = "";
+    private bool procesando = false;
+
+    [Inject] AuthenticationStateProvider AuthStateProvider { get; set; } = default!;
+    [Inject] NavigationManager Navigation { get; set; } = default!;
+    [Inject] ClinicaDbContext DbContext { get; set; } = default!;
+
+    private async Task VerificarEnter(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await IntentarLogin();
+    }
+
+    private async Task IntentarLogin()
+    {
+        errorMessage = "";
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        {
+            errorMessage = "Especifique su correo institucional y contraseña.";
+            return;
+        }
+
+        procesando = true;
+        try
+        {
+            var correoLimpio = email.Trim();
+            var passLimpia = password.Trim();
+
+            var usuario = await DbContext.Usuarios
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Email == correoLimpio && u.PasswordHash == passLimpia && u.Activo == true);
+
+            if (usuario != null)
+            {
+                ((CustomAuthStateProvider)AuthStateProvider).MarcarUsuarioComoAutenticado(usuario.Email, usuario.Rol);
+
+                // Redirección silenciosa hacia la aplicación independiente según rol
+                switch (usuario.Rol)
+                {
+                    case "Administrador":
+                        Navigation.NavigateTo("/admin");
+                        break;
+                    case "Doctor":
+                    case "Veterinario":
+                        Navigation.NavigateTo("/doctor");
+                        break;
+                    case "Recepcion":
+                    case "Recepcionista":
+                        Navigation.NavigateTo("/recepcion");
+                        break;
+                    default:
+                        Navigation.NavigateTo("/cliente");
+                        break;
+                }
+            }
+            else
+            {
+                errorMessage = "Credenciales no autorizadas o cuenta suspendida en el directorio SQL.";
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Excepción en motor de datos: " + ex.Message;
+        }
+        finally
+        {
+            procesando = false;
+        }
+    }
+}

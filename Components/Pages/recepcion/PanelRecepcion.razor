@@ -1,0 +1,91 @@
+@page "/recepcion"
+@using Microsoft.EntityFrameworkCore
+@using VeterinariaApp.Models
+@using VeterinariaApp.Data
+@using MongoDB.Bson
+@using MongoDB.Driver
+
+<div class="enterprise-shell">
+    <aside class="enterprise-sidebar">
+        <div class="sidebar-brand">
+            <div class="brand-mark" style="background-color:#2563EB;">RC</div>
+            <div class="brand-text-block">
+                <span class="brand-name">CONTROL DE ADMISIONES</span>
+                <span class="brand-env">RECEPCIÓN & AGENDA</span>
+            </div>
+        </div>
+
+        <div class="sidebar-section-label">Flujo de Pacientes</div>
+        <nav class="sidebar-nav">
+            <button class="nav-item-btn active">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                Programación de Citas
+            </button>
+        </nav>
+
+        <div class="sidebar-footer">
+            <div class="operator-info">
+                <span class="operator-name">Recepción Clínica</span>
+                <span class="operator-role">TURNO ACTIVO</span>
+            </div>
+            <button class="btn-corp danger-outline" @onclick='() => Navigation.NavigateTo("/")'>Salir</button>
+        </div>
+    </aside>
+
+    <div class="enterprise-main">
+        <header class="workspace-header">
+            <div class="header-breadcrumb">
+                <span class="breadcrumb-root">Admisiones</span>
+                <span class="breadcrumb-sep">/</span>
+                <span class="breadcrumb-current">Registro de Propietarios y Agenda</span>
+            </div>
+        </header>
+
+        <main class="workspace-scroll">
+            <div class="panel-card">
+                <div class="panel-header">
+                    <div class="panel-title">Alta de Propietario (SQL Server)</div>
+                </div>
+                <div class="panel-body">
+                    <div class="control-grid">
+                        <div class="input-block">
+                            <label class="input-label">Nombre(s)</label>
+                            <input type="text" class="input-field" @bind="duenoNombre" />
+                        </div>
+                        <div class="input-block">
+                            <label class="input-label">Apellidos</label>
+                            <input type="text" class="input-field" @bind="duenoApellido" />
+                        </div>
+                        <div class="input-block">
+                            <label class="input-label">Teléfono</label>
+                            <input type="text" class="input-field" @bind="duenoTelefono" />
+                        </div>
+                        <button class="btn-corp primary" @onclick="GuardarDueno">Registrar Propietario</button>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+</div>
+
+@code {
+    [Inject] ClinicaDbContext DbContext { get; set; } = default!;
+    [Inject] NavigationManager Navigation { get; set; } = default!;
+
+    private string duenoNombre = "";
+    private string duenoApellido = "";
+    private string duenoTelefono = "";
+
+    private async Task GuardarDueno()
+    {
+        if (string.IsNullOrWhiteSpace(duenoNombre)) return;
+        DbContext.Duenos.Add(new Dueno
+        {
+            Nombre = duenoNombre.Trim(),
+            Apellido = duenoApellido.Trim(),
+            Telefono = duenoTelefono.Trim()
+        });
+        await DbContext.SaveChangesAsync();
+        duenoNombre = ""; duenoApellido = ""; duenoTelefono = "";
+    }
+}
