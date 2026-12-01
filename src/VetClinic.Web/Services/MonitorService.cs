@@ -68,6 +68,16 @@ public sealed class MonitorService
             var expCount = await _mongo.Expedientes.CountDocumentsAsync(FilterDefinition<ExpedienteClinicoDoc>.Empty, cancellationToken: ct);
             var logCount = await _mongo.AuditoriaLogs.CountDocumentsAsync(FilterDefinition<AuditoriaLogMongo>.Empty, cancellationToken: ct);
             documentosNoSql = expCount + logCount;
+
+            if (!pgStatus.Connected)
+            {
+                var cutoff = DateTime.UtcNow.AddSeconds(-70);
+                var activeFailover = await _mongo.SesionesFailover
+                    .Find(x => x.Activa && x.UltimaActividad > cutoff)
+                    .ToListAsync(ct);
+                sesionesActivas = activeFailover.Count;
+                usuariosActivos = activeFailover.Select(x => x.UsuarioId).Distinct().Count();
+            }
         }
 
         return new MonitorDashboardDto

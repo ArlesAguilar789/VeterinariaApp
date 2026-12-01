@@ -1,12 +1,12 @@
 import { api, clearStoredSession, getStoredSession, setUnauthorizedHandler } from './api.js';
 import { icon } from './icons.js';
-import { startInactivityGuard, stopInactivityGuard } from './inactivity.js?v=8';
+import { startInactivityGuard, stopInactivityGuard } from './inactivity.js?v=10';
 import { escapeHtml, toast, withLock } from './ui.js';
-import { renderLogin } from './views/login.js?v=8';
-import { getReceptionNav, renderReceptionSection } from './views/reception.js?v=8';
-import { getDoctorNav, renderDoctorSection } from './views/doctor.js?v=8';
-import { getAdminNav, renderAdminSection, stopMonitorPolling } from './views/admin.js?v=8';
-import { renderQueriesSection } from './views/queries.js?v=8';
+import { renderLogin } from './views/login.js?v=10';
+import { getReceptionNav, renderReceptionSection } from './views/reception.js?v=10';
+import { getDoctorNav, renderDoctorSection } from './views/doctor.js?v=10';
+import { getAdminNav, renderAdminSection, stopMonitorPolling } from './views/admin.js?v=10';
+import { renderQueriesSection } from './views/queries.js?v=10';
 
 const appRoot = document.getElementById('app');
 

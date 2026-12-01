@@ -25,9 +25,50 @@ public sealed class DatabaseInitializer
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
-        await EnsurePostgresSchemaAsync(ct);
-        await EnsureMongoCollectionsAndIndexesAsync(ct);
-        await EnsureSeedDataAsync(ct);
+        bool pgReady = false;
+        bool mongoReady = false;
+
+        try
+        {
+            await EnsurePostgresSchemaAsync(ct);
+            pgReady = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "PostgreSQL no disponible al iniciar; la aplicación continuará en modo tolerante a fallos.");
+            _pg.MarkDown(10);
+        }
+
+        try
+        {
+            await EnsureMongoCollectionsAndIndexesAsync(ct);
+            mongoReady = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "MongoDB Atlas no disponible al iniciar.");
+        }
+
+        if (pgReady)
+        {
+            try
+            {
+                await EnsureSeedDataAsync(ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "No se pudieron verificar los datos semilla en PostgreSQL.");
+            }
+        }
+
+        if (pgReady && mongoReady)
+        {
+            await SyncUsersToMongoAsync(ct);
+        }
+        else if (mongoReady)
+        {
+            await EnsureEmergencyAdminInMongoAsync(ct);
+        }
     }
 
     private async Task EnsurePostgresSchemaAsync(CancellationToken ct)
@@ -67,6 +108,16 @@ public sealed class DatabaseInitializer
             await _mongo.Database.CreateCollectionAsync(_mongo.AuditoriaLogs.CollectionNamespace.CollectionName, cancellationToken: ct);
         }
 
+        if (!existingCollections.Contains(_mongo.UsuariosAuth.CollectionNamespace.CollectionName))
+        {
+            await _mongo.Database.CreateCollectionAsync(_mongo.UsuariosAuth.CollectionNamespace.CollectionName, cancellationToken: ct);
+        }
+
+        if (!existingCollections.Contains(_mongo.SesionesFailover.CollectionNamespace.CollectionName))
+        {
+            await _mongo.Database.CreateCollectionAsync(_mongo.SesionesFailover.CollectionNamespace.CollectionName, cancellationToken: ct);
+        }
+
         var expIndexes = new[]
         {
             new CreateIndexModel<ExpedienteClinicoDoc>(
@@ -83,7 +134,81 @@ public sealed class DatabaseInitializer
             new CreateIndexOptions { Name = "ix_auditoria_fecha_hora" });
         await _mongo.AuditoriaLogs.Indexes.CreateOneAsync(auditIndex, cancellationToken: ct);
 
+        var authIndex = new CreateIndexModel<UsuarioAuthMongo>(
+            Builders<UsuarioAuthMongo>.IndexKeys.Ascending(x => x.Email),
+            new CreateIndexOptions { Unique = true, Name = "ux_usuarios_auth_email" });
+        await _mongo.UsuariosAuth.Indexes.CreateOneAsync(authIndex, cancellationToken: ct);
+
+        var sessionIndex = new CreateIndexModel<SesionFailoverMongo>(
+            Builders<SesionFailoverMongo>.IndexKeys.Descending(x => x.UltimaActividad),
+            new CreateIndexOptions { Name = "ix_sesiones_failover_actividad" });
+        await _mongo.SesionesFailover.Indexes.CreateOneAsync(sessionIndex, cancellationToken: ct);
+
         _logger.LogInformation("Colecciones e índices de MongoDB Atlas verificados correctamente.");
+    }
+
+    private async Task SyncUsersToMongoAsync(CancellationToken ct)
+    {
+        try
+        {
+            await using var conn = await _pg.OpenFastConnectionAsync(ct);
+            var users = (await conn.QueryAsync<UsuarioRecord>(
+                @"SELECT u.id, u.email, u.password_hash, u.rol, u.veterinario_id, u.activo, u.creado_en,
+                         TRIM(CONCAT(v.nombre, ' ', v.apellido)) AS VeterinarioNombre
+                  FROM usuarios u
+                  LEFT JOIN veterinarios v ON v.id = u.veterinario_id;")).ToList();
+
+            var now = DateTime.UtcNow;
+            foreach (var u in users)
+            {
+                var email = u.Email.Trim().ToLowerInvariant();
+                var display = !string.IsNullOrWhiteSpace(u.VeterinarioNombre) ? u.VeterinarioNombre : email;
+                var filter = Builders<UsuarioAuthMongo>.Filter.Eq(x => x.Email, email);
+                var update = Builders<UsuarioAuthMongo>.Update
+                    .Set(x => x.SqlId, u.Id)
+                    .Set(x => x.Email, email)
+                    .Set(x => x.PasswordHash, u.PasswordHash)
+                    .Set(x => x.Rol, u.Rol)
+                    .Set(x => x.VeterinarioId, u.VeterinarioId)
+                    .Set(x => x.NombreMostrar, display)
+                    .Set(x => x.Activo, u.Activo)
+                    .Set(x => x.ActualizadoEn, now);
+
+                await _mongo.UsuariosAuth.UpdateOneAsync(filter, update, new UpdateOptions { IsUpsert = true }, ct);
+            }
+            _logger.LogInformation("Réplica usuarios_auth sincronizada en MongoDB Atlas ({Count} usuarios).", users.Count);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "No se pudo sincronizar usuarios_auth hacia MongoDB Atlas.");
+        }
+    }
+
+    private async Task EnsureEmergencyAdminInMongoAsync(CancellationToken ct)
+    {
+        try
+        {
+            var count = await _mongo.UsuariosAuth.CountDocumentsAsync(FilterDefinition<UsuarioAuthMongo>.Empty, cancellationToken: ct);
+            if (count > 0) return;
+
+            var doc = new UsuarioAuthMongo
+            {
+                SqlId = 1,
+                Email = "admin@vetclinic.local",
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword("Admin123!"),
+                Rol = "Admin",
+                VeterinarioId = null,
+                NombreMostrar = "admin@vetclinic.local",
+                Activo = true,
+                ActualizadoEn = DateTime.UtcNow
+            };
+            await _mongo.UsuariosAuth.InsertOneAsync(doc, cancellationToken: ct);
+            _logger.LogWarning("Cuenta Admin base sembrada en MongoDB usuarios_auth para modo contingencia.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "No se pudo verificar usuarios_auth en MongoDB Atlas.");
+        }
     }
 
     private async Task EnsureSeedDataAsync(CancellationToken ct)

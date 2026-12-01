@@ -78,16 +78,44 @@ function updateMonitorDom(data) {
   setText('m-sql', String(data.registrosSql));
   setText('m-nosql', String(data.documentosNoSql));
   setText('m-pendientes', `Pendientes de migrar: ${data.pendientesMigrar}`);
+
+  const banner = document.getElementById('monitor-contingency-banner');
+  const bannerText = document.getElementById('monitor-contingency-text');
+  const contingencyMsg = getMonitorContingencyMessage(data);
+  if (banner) {
+    banner.style.display = contingencyMsg ? 'flex' : 'none';
+    if (bannerText && contingencyMsg) {
+      bannerText.textContent = contingencyMsg;
+    }
+  }
+}
+
+function getMonitorContingencyMessage(data) {
+  if (!data.postgres.connected && !data.mongo.connected) {
+    return 'Contingencia crítica: PostgreSQL y MongoDB Atlas no responden en este momento.';
+  }
+  if (!data.postgres.connected) {
+    return 'Modo contingencia activo: PostgreSQL no responde. Autenticación, sesiones, auditoría, catálogos MongoDB, consultas y respaldos parciales siguen operativos en MongoDB Atlas.';
+  }
+  if (!data.mongo.connected) {
+    return 'Modo contingencia activo: MongoDB Atlas no responde. Agenda, atención médica, catálogos SQL, consultas SQL y respaldos parciales continúan operativos en PostgreSQL.';
+  }
+  return '';
 }
 
 async function renderMonitor(container) {
   stopMonitorPolling();
   const data = await api.get('/api/admin/monitor');
+  const contingencyMsg = getMonitorContingencyMessage(data);
 
   container.innerHTML = `
     <div class="page-head">
       <h2 class="page-title">Monitor de conexión e infraestructura</h2>
       <span class="badge badge-green">${icon('activity')} Tiempo real</span>
+    </div>
+
+    <div id="monitor-contingency-banner" class="alert alert-amber" style="display:${contingencyMsg ? 'flex' : 'none'};">
+      ${icon('alertTriangle')} <span id="monitor-contingency-text">${escapeHtml(contingencyMsg)}</span>
     </div>
 
     <div id="monitor-live-grid" class="grid-2" style="margin-bottom:16px;">
@@ -515,7 +543,29 @@ async function renderAuditoria(container, state) {
 }
 
 async function renderMigracion(container) {
-  const pending = await api.get('/api/admin/migrations/pending');
+  let pending = [];
+  let unavailableReason = '';
+  try {
+    pending = await api.get('/api/admin/migrations/pending');
+  } catch (err) {
+    unavailableReason = err.message || 'No fue posible consultar las citas pendientes.';
+  }
+
+  if (unavailableReason) {
+    container.innerHTML = `
+      <div class="page-head">
+        <h2 class="page-title">Citas pendientes de migrar</h2>
+        <button id="btn-refresh-mig" class="btn">${icon('refresh')} Actualizar</button>
+      </div>
+      <div class="alert alert-amber">
+        ${icon('alertTriangle')} <span>La migración SQL → NoSQL requiere ambas bases activas. ${escapeHtml(unavailableReason)}</span>
+      </div>
+    `;
+    container.querySelector('#btn-refresh-mig').addEventListener('click', async (e) => {
+      await withLock(e.currentTarget, () => renderMigracion(container));
+    });
+    return;
+  }
 
   container.innerHTML = `
     <div class="page-head">
@@ -599,8 +649,12 @@ async function renderRespaldo(container) {
     <div class="page-head">
       <h2 class="page-title">Respaldo híbrido de bases de datos</h2>
       <button id="btn-gen-backup" class="btn btn-primary btn-mobile-full">
-        ${icon('download')} Generar Backup Completo
+        ${icon('download')} Generar Backup
       </button>
+    </div>
+
+    <div class="alert alert-amber" style="margin-bottom:16px;">
+      ${icon('database')} <span>Si alguna base de datos se encuentra fuera de línea, el respaldo .zip se generará automáticamente con la base que permanezca operativa.</span>
     </div>
 
     <div class="card">
@@ -642,7 +696,7 @@ async function renderRespaldo(container) {
     await withLock(e.currentTarget, async () => {
       try {
         await api.download('/api/admin/backups/generate', 'POST', 'vetclinic-backup.zip');
-        toast('Respaldo completo generado y descargado.');
+        toast('Respaldo generado y descargado.');
         await renderRespaldo(container);
       } catch (err) {
         toast(err.message, 'error');
@@ -652,22 +706,50 @@ async function renderRespaldo(container) {
 }
 
 async function renderCatalogos(container, state, forceReload = false) {
-  const tab = state.adminCatalogTab || 'medicamentos';
   const search = (state.catalogSearch || '').trim();
   const q = search.toLowerCase();
   if (forceReload || !state.adminCatalogSnapshot) {
     state.adminCatalogSnapshot = await api.get('/api/admin/catalogs');
   }
   const data = state.adminCatalogSnapshot;
+  const pgOk = data.postgresAvailable !== false;
+  const mongoOk = data.mongoAvailable !== false;
+
+  if (!state.adminCatalogTabPicked) {
+    if (!pgOk && mongoOk) {
+      state.adminCatalogTab = 'expedientes';
+    } else if (pgOk && !mongoOk && state.adminCatalogTab === 'expedientes') {
+      state.adminCatalogTab = 'medicamentos';
+    }
+  }
+  const tab = state.adminCatalogTab || ((!pgOk && mongoOk) ? 'expedientes' : 'medicamentos');
 
   const isMongo = tab === 'expedientes';
   const engineBadge = isMongo
     ? '<span class="badge badge-green">MongoDB</span>'
     : '<span class="badge badge-blue">PostgreSQL</span>';
 
-  const canCreate = ['medicamentos', 'servicios', 'taxonomia'].includes(tab);
+  const canCreate = pgOk && ['medicamentos', 'servicios', 'taxonomia'].includes(tab);
   const editing = state.catalogEditing || null;
   const showForm = Boolean(state.catalogShowForm || editing);
+
+  let contingencyBanner = '';
+  if (!pgOk && !mongoOk) {
+    contingencyBanner = `
+      <div class="alert alert-amber" style="margin-bottom:16px;">
+        ${icon('alertTriangle')} <span>PostgreSQL y MongoDB Atlas no responden en este momento.</span>
+      </div>`;
+  } else if (!pgOk) {
+    contingencyBanner = `
+      <div class="alert alert-amber" style="margin-bottom:16px;">
+        ${icon('alertTriangle')} <span>Modo contingencia: PostgreSQL no está disponible. Los catálogos SQL no pueden consultarse ni modificarse, pero los expedientes en MongoDB Atlas siguen activos.</span>
+      </div>`;
+  } else if (!mongoOk) {
+    contingencyBanner = `
+      <div class="alert alert-amber" style="margin-bottom:16px;">
+        ${icon('alertTriangle')} <span>Modo contingencia: MongoDB Atlas no está disponible. Los expedientes NoSQL no pueden consultarse temporalmente, pero los catálogos SQL siguen activos.</span>
+      </div>`;
+  }
 
   const filterLists = (queryStr) => {
     const lq = (queryStr || '').trim().toLowerCase();
@@ -721,6 +803,8 @@ async function renderCatalogos(container, state, forceReload = false) {
       </div>
     </div>
 
+    ${contingencyBanner}
+
     <div class="tabs">
       <button class="tab-btn ${tab === 'medicamentos' ? 'active' : ''}" data-tab="medicamentos">Medicamentos (${data.medicamentos.length})</button>
       <button class="tab-btn ${tab === 'servicios' ? 'active' : ''}" data-tab="servicios">Servicios (${data.servicios.length})</button>
@@ -740,6 +824,7 @@ async function renderCatalogos(container, state, forceReload = false) {
   container.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       state.adminCatalogTab = btn.dataset.tab;
+      state.adminCatalogTabPicked = true;
       state.catalogEditing = null;
       state.catalogShowForm = false;
       await renderCatalogos(container, state);
@@ -760,6 +845,7 @@ async function renderCatalogos(container, state, forceReload = false) {
   });
 
   container.querySelector('#btn-cat-refresh')?.addEventListener('click', async (e) => {
+    state.adminCatalogTabPicked = false;
     await withLock(e.currentTarget, () => renderCatalogos(container, state, true));
   });
 

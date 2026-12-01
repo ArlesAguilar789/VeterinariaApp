@@ -178,4 +178,5 @@ public sealed class DoctorCitaDetalleDto
     public List<RecetaDetalleDto> Recetas { get; set; } = [];
     public List<CitaServicioDetalleDto> Servicios { get; set; } = [];
     public List<ExpedienteClinicoDoc> HistorialMongo { get; set; } = [];
+    public bool MongoDisponible { get; set; } = true;
 }

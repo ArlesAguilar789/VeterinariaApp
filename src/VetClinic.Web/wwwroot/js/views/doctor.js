@@ -153,7 +153,11 @@ function renderDetalleMarkup(detalle, catalogs) {
       <div class="card-header">
         <h3 class="card-title">${icon('fileText')} Historial previo en MongoDB (${historialMongo.length})</h3>
       </div>
-      ${historialMongo.length === 0 ? `<div class="empty-state">Sin expedientes históricos en MongoDB para esta mascota.</div>` : `
+      ${detalle.mongoDisponible === false ? `
+        <div class="alert alert-amber">
+          ${icon('alertTriangle')} <span>MongoDB Atlas no responde; el historial previo no está disponible temporalmente. Puede registrar o finalizar la consulta en PostgreSQL con normalidad.</span>
+        </div>
+      ` : historialMongo.length === 0 ? `<div class="empty-state">Sin expedientes históricos en MongoDB para esta mascota.</div>` : `
         ${historialMongo.map(h => `
           <div class="history-card">
             <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:6px;">

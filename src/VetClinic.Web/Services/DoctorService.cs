@@ -138,17 +138,33 @@ public sealed class DoctorService
               ORDER BY cs.id ASC;",
             new { CitaId = citaId })).ToList();
 
-        var historialMongo = await _mongo.Expedientes
-            .Find(Builders<ExpedienteClinicoDoc>.Filter.Eq("mascota.sql_id", cita.MascotaId))
-            .SortByDescending(x => x.FechaConsulta)
-            .ToListAsync(ct);
+        var historialMongo = new List<ExpedienteClinicoDoc>();
+        var mongoDisponible = false;
+        if (!_mongo.IsRecentlyDown)
+        {
+            try
+            {
+                historialMongo = await _mongo.Expedientes
+                    .Find(Builders<ExpedienteClinicoDoc>.Filter.Eq("mascota.sql_id", cita.MascotaId))
+                    .SortByDescending(x => x.FechaConsulta)
+                    .ToListAsync(ct);
+                _mongo.MarkHealthy();
+                mongoDisponible = true;
+            }
+            catch (Exception ex) when (ex is MongoException or TimeoutException)
+            {
+                _mongo.MarkDown();
+                mongoDisponible = false;
+            }
+        }
 
         return new DoctorCitaDetalleDto
         {
             Cita = cita,
             Recetas = recetas,
             Servicios = servicios,
-            HistorialMongo = historialMongo
+            HistorialMongo = historialMongo,
+            MongoDisponible = mongoDisponible
         };
     }
 

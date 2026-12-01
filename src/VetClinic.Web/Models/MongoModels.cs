@@ -134,3 +134,64 @@ public sealed class AuditoriaLogMongo
     [BsonElement("detalle")]
     public string Detalle { get; set; } = string.Empty;
 }
+
+public sealed class UsuarioAuthMongo
+{
+    [BsonId]
+    [BsonRepresentation(BsonType.ObjectId)]
+    public string? Id { get; set; }
+
+    [BsonElement("sql_id")]
+    public int SqlId { get; set; }
+
+    [BsonElement("email")]
+    public string Email { get; set; } = string.Empty;
+
+    [BsonElement("password_hash")]
+    public string PasswordHash { get; set; } = string.Empty;
+
+    [BsonElement("rol")]
+    public string Rol { get; set; } = string.Empty;
+
+    [BsonElement("veterinario_id")]
+    public int? VeterinarioId { get; set; }
+
+    [BsonElement("nombre_mostrar")]
+    public string NombreMostrar { get; set; } = string.Empty;
+
+    [BsonElement("activo")]
+    public bool Activo { get; set; } = true;
+
+    [BsonElement("actualizado_en")]
+    public DateTime ActualizadoEn { get; set; }
+}
+
+public sealed class SesionFailoverMongo
+{
+    [BsonId]
+    public string Id { get; set; } = string.Empty;
+
+    [BsonElement("usuario_id")]
+    public int UsuarioId { get; set; }
+
+    [BsonElement("email")]
+    public string Email { get; set; } = string.Empty;
+
+    [BsonElement("rol")]
+    public string Rol { get; set; } = string.Empty;
+
+    [BsonElement("veterinario_id")]
+    public int? VeterinarioId { get; set; }
+
+    [BsonElement("nombre_mostrar")]
+    public string NombreMostrar { get; set; } = string.Empty;
+
+    [BsonElement("inicio_sesion")]
+    public DateTime InicioSesion { get; set; }
+
+    [BsonElement("ultima_actividad")]
+    public DateTime UltimaActividad { get; set; }
+
+    [BsonElement("activa")]
+    public bool Activa { get; set; } = true;
+}

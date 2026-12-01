@@ -33,6 +33,8 @@ public sealed class RazaRequest
 
 public sealed class AdminCatalogSnapshotDto
 {
+    public bool PostgresAvailable { get; set; } = true;
+    public bool MongoAvailable { get; set; } = true;
     public List<MedicamentoDto> Medicamentos { get; set; } = [];
     public List<ServicioDto> Servicios { get; set; } = [];
     public List<VeterinarioDto> Veterinarios { get; set; } = [];

@@ -76,7 +76,14 @@ var app = builder.Build();
 using (var scope = app.Services.CreateScope())
 {
     var initializer = scope.ServiceProvider.GetRequiredService<DatabaseInitializer>();
-    await initializer.InitializeAsync();
+    try
+    {
+        await initializer.InitializeAsync();
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "Inicialización de bases de datos completada con advertencias.");
+    }
 }
 
 app.UseMiddleware<GlobalExceptionMiddleware>();

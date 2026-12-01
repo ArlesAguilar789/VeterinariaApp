@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Dapper;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using Npgsql;
 using VetClinic.Web.Data;
 using VetClinic.Web.Middleware;
 using VetClinic.Web.Models;
@@ -42,33 +43,50 @@ public sealed class QueryService
     {
         var allowed = GetAllowedDatasetIds(actor.Rol);
 
-        await using var conn = await _pg.OpenConnectionAsync(ct);
+        if (!_pg.IsRecentlyDown)
+        {
+            try
+            {
+                await using var conn = await _pg.OpenFastConnectionAsync(ct);
 
-        var veterinarios = (await conn.QueryAsync<VeterinarioDto>(
-            "SELECT id, nombre, apellido, cedula FROM veterinarios ORDER BY nombre, apellido;")).ToList();
-        var especies = (await conn.QueryAsync<EspecieDto>(
-            "SELECT id, nombre FROM especies ORDER BY nombre;")).ToList();
-        var razas = (await conn.QueryAsync<RazaDto>(
-            @"SELECT r.id, r.especie_id, e.nombre AS EspecieNombre, r.nombre
-              FROM razas r INNER JOIN especies e ON e.id = r.especie_id
-              ORDER BY e.nombre, r.nombre;")).ToList();
-        var medicamentos = (await conn.QueryAsync<MedicamentoDto>(
-            "SELECT id, nombre, presentacion, stock FROM medicamentos ORDER BY nombre;")).ToList();
-        var servicios = (await conn.QueryAsync<ServicioDto>(
-            "SELECT id, nombre, precio_base FROM servicios ORDER BY nombre;")).ToList();
+                var veterinarios = (await conn.QueryAsync<VeterinarioDto>(
+                    "SELECT id, nombre, apellido, cedula FROM veterinarios ORDER BY nombre, apellido;")).ToList();
+                var especies = (await conn.QueryAsync<EspecieDto>(
+                    "SELECT id, nombre FROM especies ORDER BY nombre;")).ToList();
+                var razas = (await conn.QueryAsync<RazaDto>(
+                    @"SELECT r.id, r.especie_id, e.nombre AS EspecieNombre, r.nombre
+                      FROM razas r INNER JOIN especies e ON e.id = r.especie_id
+                      ORDER BY e.nombre, r.nombre;")).ToList();
+                var medicamentos = (await conn.QueryAsync<MedicamentoDto>(
+                    "SELECT id, nombre, presentacion, stock FROM medicamentos ORDER BY nombre;")).ToList();
+                var servicios = (await conn.QueryAsync<ServicioDto>(
+                    "SELECT id, nombre, precio_base FROM servicios ORDER BY nombre;")).ToList();
 
+                return new QueryMetadataDto
+                {
+                    Rol = actor.Rol,
+                    LockedVeterinarioId = actor.Rol == "Doctor" ? actor.VeterinarioId : null,
+                    Datasets = AllDatasets.Where(d => allowed.Contains(d.Id)).ToList(),
+                    Veterinarios = actor.Rol == "Doctor" && actor.VeterinarioId.HasValue
+                        ? veterinarios.Where(v => v.Id == actor.VeterinarioId.Value).ToList()
+                        : veterinarios,
+                    Especies = especies,
+                    Razas = razas,
+                    Medicamentos = allowed.Contains("recetas") ? medicamentos : [],
+                    Servicios = allowed.Contains("servicios") ? servicios : []
+                };
+            }
+            catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+            {
+            }
+        }
+
+        // Modo contingencia: PostgreSQL inactivo -> exponer solo consultas MongoDB permitidas al rol.
         return new QueryMetadataDto
         {
             Rol = actor.Rol,
             LockedVeterinarioId = actor.Rol == "Doctor" ? actor.VeterinarioId : null,
-            Datasets = AllDatasets.Where(d => allowed.Contains(d.Id)).ToList(),
-            Veterinarios = actor.Rol == "Doctor" && actor.VeterinarioId.HasValue
-                ? veterinarios.Where(v => v.Id == actor.VeterinarioId.Value).ToList()
-                : veterinarios,
-            Especies = especies,
-            Razas = razas,
-            Medicamentos = allowed.Contains("recetas") ? medicamentos : [],
-            Servicios = allowed.Contains("servicios") ? servicios : []
+            Datasets = AllDatasets.Where(d => allowed.Contains(d.Id) && d.Engine == "MongoDB").ToList()
         };
     }
 

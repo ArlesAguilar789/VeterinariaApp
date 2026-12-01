@@ -21,56 +21,81 @@ public sealed class CatalogService
 
     public async Task<AdminCatalogSnapshotDto> GetSnapshotAsync(CancellationToken ct = default)
     {
-        await using var conn = await _pg.OpenConnectionAsync(ct);
-
-        var medicamentos = (await conn.QueryAsync<MedicamentoDto>(
-            "SELECT id, nombre, presentacion, stock FROM medicamentos ORDER BY id ASC;")).ToList();
-
-        var servicios = (await conn.QueryAsync<ServicioDto>(
-            "SELECT id, nombre, precio_base FROM servicios ORDER BY id ASC;")).ToList();
-
-        var veterinarios = (await conn.QueryAsync<VeterinarioDto>(
-            "SELECT id, nombre, apellido, cedula FROM veterinarios ORDER BY id ASC;")).ToList();
-
-        var especies = (await conn.QueryAsync<EspecieDto>(
-            "SELECT id, nombre FROM especies ORDER BY nombre ASC;")).ToList();
-
-        var razas = (await conn.QueryAsync<RazaDto>(
-            @"SELECT r.id, r.especie_id, e.nombre AS EspecieNombre, r.nombre
-              FROM razas r
-              INNER JOIN especies e ON e.id = r.especie_id
-              ORDER BY e.nombre, r.nombre;")).ToList();
-
-        var mascotas = (await conn.QueryAsync<MascotaDto>(
-            @"SELECT m.id, m.dueno_id,
-                     TRIM(CONCAT(d.nombre, ' ', d.apellido)) AS DuenoNombre,
-                     d.telefono AS DuenoTelefono,
-                     m.raza_id,
-                     e.nombre AS EspecieNombre,
-                     r.nombre AS RazaNombre,
-                     m.nombre, m.fecha_nacimiento, m.sexo
-              FROM mascotas m
-              INNER JOIN duenos d ON d.id = m.dueno_id
-              INNER JOIN razas r ON r.id = m.raza_id
-              INNER JOIN especies e ON e.id = r.especie_id
-              ORDER BY m.id DESC;")).ToList();
-
-        var expedientes = await _mongo.Expedientes
-            .Find(FilterDefinition<ExpedienteClinicoDoc>.Empty)
-            .SortByDescending(x => x.FechaConsulta)
-            .Limit(200)
-            .ToListAsync(ct);
-
-        return new AdminCatalogSnapshotDto
+        var snapshot = new AdminCatalogSnapshotDto
         {
-            Medicamentos = medicamentos,
-            Servicios = servicios,
-            Veterinarios = veterinarios,
-            Especies = especies,
-            Razas = razas,
-            Mascotas = mascotas,
-            Expedientes = expedientes
+            PostgresAvailable = false,
+            MongoAvailable = false
         };
+
+        if (!_pg.IsRecentlyDown)
+        {
+            try
+            {
+                await using var conn = await _pg.OpenFastConnectionAsync(ct);
+
+                snapshot.Medicamentos = (await conn.QueryAsync<MedicamentoDto>(
+                    "SELECT id, nombre, presentacion, stock FROM medicamentos ORDER BY id ASC;")).ToList();
+
+                snapshot.Servicios = (await conn.QueryAsync<ServicioDto>(
+                    "SELECT id, nombre, precio_base FROM servicios ORDER BY id ASC;")).ToList();
+
+                snapshot.Veterinarios = (await conn.QueryAsync<VeterinarioDto>(
+                    "SELECT id, nombre, apellido, cedula FROM veterinarios ORDER BY id ASC;")).ToList();
+
+                snapshot.Especies = (await conn.QueryAsync<EspecieDto>(
+                    "SELECT id, nombre FROM especies ORDER BY nombre ASC;")).ToList();
+
+                snapshot.Razas = (await conn.QueryAsync<RazaDto>(
+                    @"SELECT r.id, r.especie_id, e.nombre AS EspecieNombre, r.nombre
+                      FROM razas r
+                      INNER JOIN especies e ON e.id = r.especie_id
+                      ORDER BY e.nombre, r.nombre;")).ToList();
+
+                snapshot.Mascotas = (await conn.QueryAsync<MascotaDto>(
+                    @"SELECT m.id, m.dueno_id,
+                             TRIM(CONCAT(d.nombre, ' ', d.apellido)) AS DuenoNombre,
+                             d.telefono AS DuenoTelefono,
+                             m.raza_id,
+                             e.nombre AS EspecieNombre,
+                             r.nombre AS RazaNombre,
+                             m.nombre, m.fecha_nacimiento, m.sexo
+                      FROM mascotas m
+                      INNER JOIN duenos d ON d.id = m.dueno_id
+                      INNER JOIN razas r ON r.id = m.raza_id
+                      INNER JOIN especies e ON e.id = r.especie_id
+                      ORDER BY m.id DESC;")).ToList();
+
+                _pg.MarkHealthy();
+                snapshot.PostgresAvailable = true;
+            }
+            catch (Exception ex) when (ex is NpgsqlException or TimeoutException)
+            {
+                _pg.MarkDown();
+                snapshot.PostgresAvailable = false;
+            }
+        }
+
+        if (!_mongo.IsRecentlyDown)
+        {
+            try
+            {
+                snapshot.Expedientes = await _mongo.Expedientes
+                    .Find(FilterDefinition<ExpedienteClinicoDoc>.Empty)
+                    .SortByDescending(x => x.FechaConsulta)
+                    .Limit(200)
+                    .ToListAsync(ct);
+
+                _mongo.MarkHealthy();
+                snapshot.MongoAvailable = true;
+            }
+            catch (Exception ex) when (ex is MongoException or TimeoutException)
+            {
+                _mongo.MarkDown();
+                snapshot.MongoAvailable = false;
+            }
+        }
+
+        return snapshot;
     }
 
     // ==========================================

@@ -48,10 +48,24 @@ public sealed class AdminController : ControllerBase
     public async Task<ActionResult<List<VeterinarioDto>>> GetVeterinarios(CancellationToken ct)
     {
         HttpContext.RequireRole("Admin");
-        await using var conn = await _pg.OpenConnectionAsync(ct);
-        var vets = await conn.QueryAsync<VeterinarioDto>(
-            "SELECT id, nombre, apellido, cedula FROM veterinarios ORDER BY nombre, apellido;");
-        return Ok(vets.ToList());
+        if (_pg.IsRecentlyDown)
+        {
+            return Ok(new List<VeterinarioDto>());
+        }
+
+        try
+        {
+            await using var conn = await _pg.OpenFastConnectionAsync(ct);
+            var vets = await conn.QueryAsync<VeterinarioDto>(
+                "SELECT id, nombre, apellido, cedula FROM veterinarios ORDER BY nombre, apellido;");
+            _pg.MarkHealthy();
+            return Ok(vets.ToList());
+        }
+        catch (Exception ex) when (ex is Npgsql.NpgsqlException or TimeoutException)
+        {
+            _pg.MarkDown();
+            return Ok(new List<VeterinarioDto>());
+        }
     }
 
     [HttpGet("staff")]
