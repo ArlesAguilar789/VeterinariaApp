@@ -27,6 +27,7 @@ public sealed class LoginResponse
     public string Rol { get; set; } = string.Empty;
     public int? VeterinarioId { get; set; }
     public string NombreMostrar { get; set; } = string.Empty;
+    public bool DebeCambiarPassword { get; set; }
 }
 
 public sealed class UserSessionContext
@@ -37,6 +38,7 @@ public sealed class UserSessionContext
     public string Rol { get; set; } = string.Empty;
     public int? VeterinarioId { get; set; }
     public string NombreMostrar { get; set; } = string.Empty;
+    public bool DebeCambiarPassword { get; set; }
 }
 
 public sealed class ActiveSessionDto
@@ -76,4 +78,10 @@ public sealed class UpdateUserRequest
     public string Rol { get; set; } = string.Empty;
     public int? VeterinarioId { get; set; }
     public bool Activo { get; set; } = true;
+}
+
+public sealed class ChangePasswordRequest
+{
+    public string PasswordActual { get; set; } = string.Empty;
+    public string PasswordNueva { get; set; } = string.Empty;
 }

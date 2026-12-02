@@ -26,7 +26,7 @@ export function clearStoredSession() {
 async function request(url, options = {}) {
   const session = getStoredSession();
   const headers = {
-    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(typeof options.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
     ...(options.headers || {})
   };
 
@@ -78,6 +78,7 @@ export const api = {
   put: (url, body) => request(url, { method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
   patch: (url, body) => request(url, { method: 'PATCH', body: body ? JSON.stringify(body) : undefined }),
   delete: (url) => request(url, { method: 'DELETE' }),
+  upload: (url, formData) => request(url, { method: 'POST', body: formData }),
   download: async (url, method = 'GET', fallbackName = 'archivo', body = null) => {
     const res = await request(url, {
       method,

@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using VetClinic.Web.Middleware;
 using VetClinic.Web.Models;
 using VetClinic.Web.Services;
@@ -17,9 +18,11 @@ public sealed class AuthController : ControllerBase
     }
 
     [HttpPost("login")]
+    [EnableRateLimiting("login")]
     public async Task<ActionResult<LoginResponse>> Login([FromBody] LoginRequest request, CancellationToken ct)
     {
-        var result = await _auth.LoginAsync(request, ct);
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString();
+        var result = await _auth.LoginAsync(request, clientIp, ct);
         return Ok(result);
     }
 
@@ -34,6 +37,15 @@ public sealed class AuthController : ControllerBase
     {
         var session = HttpContext.GetRequiredSession();
         return Ok(new { ok = true, sessionId = session.SessionId, serverUtc = DateTime.UtcNow });
+    }
+
+    [HttpPost("change-password")]
+    [EnableRateLimiting("login")]
+    public async Task<ActionResult> ChangePassword([FromBody] ChangePasswordRequest request, CancellationToken ct)
+    {
+        var session = HttpContext.GetRequiredSession();
+        await _auth.ChangeOwnPasswordAsync(session, request, ct);
+        return Ok(new { message = "Contraseña actualizada correctamente." });
     }
 
     [HttpPost("logout")]

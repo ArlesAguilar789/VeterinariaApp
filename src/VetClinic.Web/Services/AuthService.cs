@@ -3,6 +3,7 @@ using MongoDB.Driver;
 using Npgsql;
 using VetClinic.Web.Data;
 using VetClinic.Web.Models;
+using VetClinic.Web.Security;
 
 namespace VetClinic.Web.Services;
 
@@ -12,20 +13,72 @@ public sealed class AuthService
     private readonly MongoContext _mongo;
     private readonly AuditService _audit;
     private readonly ILogger<AuthService> _logger;
+    private readonly LoginProtection _protection;
+
+    // Hash señuelo: se verifica aunque el correo no exista para que el tiempo de respuesta
+    // no revele qué correos están registrados (enumeración de usuarios por tiempo).
+    private static readonly string DummyHash = BCrypt.Net.BCrypt.HashPassword("dummy-password-no-real-user");
 
     public AuthService(
         PostgresConnectionFactory pg,
         MongoContext mongo,
         AuditService audit,
-        ILogger<AuthService> logger)
+        ILogger<AuthService> logger,
+        LoginProtection protection)
     {
         _pg = pg;
         _mongo = mongo;
         _audit = audit;
         _logger = logger;
+        _protection = protection;
     }
 
-    public async Task<LoginResponse> LoginAsync(LoginRequest request, CancellationToken ct = default)
+    private static bool VerifyPassword(string password, string? hash) =>
+        BCrypt.Net.BCrypt.Verify(password, string.IsNullOrEmpty(hash) ? DummyHash : hash) && !string.IsNullOrEmpty(hash);
+
+    public async Task<LoginResponse> LoginAsync(LoginRequest request, string? clientIp, CancellationToken ct = default)
+    {
+        var email = (request.Email ?? string.Empty).Trim();
+        if (email.Length > 150) email = email[..150];
+
+        _protection.EnsureNotLocked(email);
+
+        LoginResponse response;
+        try
+        {
+            response = await LoginCoreAsync(request, ct);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            var lockedNow = _protection.RegisterFailure(email);
+            await _audit.LogAsync(
+                null,
+                null,
+                "Sistema",
+                lockedNow ? "BLOQUEO_CUENTA" : "LOGIN_FALLIDO",
+                lockedNow
+                    ? $"Cuenta {email} bloqueada {LoginProtection.LockoutDuration.TotalMinutes:F0} min tras {LoginProtection.MaxFailures} intentos fallidos (IP {clientIp ?? "desconocida"})."
+                    : $"Intento de inicio de sesión fallido para {email} (IP {clientIp ?? "desconocida"}): {ex.Message}",
+                ct);
+            throw;
+        }
+
+        _protection.RegisterSuccess(email);
+
+        if (PasswordPolicy.RequiresChange(request.Password))
+        {
+            _protection.RequirePasswordChange(response.UserId);
+            response.DebeCambiarPassword = true;
+        }
+        else
+        {
+            _protection.ClearPasswordChange(response.UserId);
+        }
+
+        return response;
+    }
+
+    private async Task<LoginResponse> LoginCoreAsync(LoginRequest request, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
         {
@@ -49,7 +102,8 @@ public sealed class AuthService
                       WHERE LOWER(u.email) = LOWER(@Email);",
                     new { Email = email });
 
-                if (user is null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
+                var passwordOk = VerifyPassword(request.Password, user?.PasswordHash);
+                if (user is null || !passwordOk)
                 {
                     throw new UnauthorizedAccessException("Credenciales incorrectas.");
                 }
@@ -105,7 +159,8 @@ public sealed class AuthService
             .Find(x => x.Email == normalized)
             .FirstOrDefaultAsync(ct);
 
-        if (user is null || !BCrypt.Net.BCrypt.Verify(password, user.PasswordHash))
+        var passwordOk = VerifyPassword(password, user?.PasswordHash);
+        if (user is null || !passwordOk)
         {
             throw new UnauthorizedAccessException("Credenciales incorrectas.");
         }
@@ -352,6 +407,47 @@ public sealed class AuthService
             ct);
     }
 
+    public async Task ChangeOwnPasswordAsync(UserSessionContext session, ChangePasswordRequest req, CancellationToken ct = default)
+    {
+        if (string.IsNullOrEmpty(req.PasswordActual) || string.IsNullOrEmpty(req.PasswordNueva))
+        {
+            throw new ArgumentException("Debe capturar la contraseña actual y la nueva.");
+        }
+
+        if (req.PasswordActual == req.PasswordNueva)
+        {
+            throw new ArgumentException("La nueva contraseña debe ser diferente a la actual.");
+        }
+
+        PasswordPolicy.Validate(req.PasswordNueva);
+
+        await using var conn = await _pg.OpenConnectionAsync(ct);
+        var hash = await conn.ExecuteScalarAsync<string?>(
+            "SELECT password_hash FROM usuarios WHERE id = @Id AND activo = TRUE;",
+            new { Id = session.UserId });
+
+        if (!VerifyPassword(req.PasswordActual, hash))
+        {
+            // ArgumentException (400) y no 401: una contraseña actual mal escrita no debe cerrar la sesión.
+            throw new ArgumentException("La contraseña actual es incorrecta.");
+        }
+
+        await conn.ExecuteAsync(
+            "UPDATE usuarios SET password_hash = @Hash WHERE id = @Id;",
+            new { Hash = BCrypt.Net.BCrypt.HashPassword(req.PasswordNueva), Id = session.UserId });
+
+        await SyncSingleUserToMongoAsync(conn, session.UserId, ct);
+        _protection.ClearPasswordChange(session.UserId);
+
+        await _audit.LogAsync(
+            session.UserId,
+            session.Rol,
+            "PostgreSQL",
+            "CAMBIO_PASSWORD",
+            $"El usuario {session.Email} cambió su contraseña.",
+            ct);
+    }
+
     public async Task<List<StaffUserDto>> GetStaffAsync(CancellationToken ct = default)
     {
         if (!_pg.IsRecentlyDown)
@@ -411,10 +507,7 @@ public sealed class AuthService
             throw new ArgumentException("Correo y contraseña obligatorios.");
         }
 
-        if (req.Password.Length < 6)
-        {
-            throw new ArgumentException("La contraseña debe tener al menos 6 caracteres.");
-        }
+        PasswordPolicy.Validate(req.Password);
 
         if (req.Rol is not ("Admin" or "Recepcionista" or "Doctor"))
         {
@@ -527,10 +620,7 @@ public sealed class AuthService
 
         if (!string.IsNullOrWhiteSpace(req.Password))
         {
-            if (req.Password.Length < 6)
-            {
-                throw new ArgumentException("La nueva contraseña debe tener al menos 6 caracteres.");
-            }
+            PasswordPolicy.Validate(req.Password);
 
             var newHash = BCrypt.Net.BCrypt.HashPassword(req.Password);
             await conn.ExecuteAsync(

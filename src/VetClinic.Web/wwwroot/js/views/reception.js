@@ -86,7 +86,7 @@ async function renderAgenda(container, state) {
         </div>
         <div class="form-group">
           <label for="cita-fecha">Fecha y hora</label>
-          <input id="cita-fecha" class="input" type="datetime-local" required value="${nowLocalDateTimeInput()}" />
+          <input id="cita-fecha" class="input" type="datetime-local" required min="2020-01-01T00:00" max="2100-12-31T23:59" title="Elija una fecha entre 2020 y 2100" value="${nowLocalDateTimeInput()}" />
         </div>
         <div class="form-group">
           <label for="cita-motivo">Motivo de consulta</label>

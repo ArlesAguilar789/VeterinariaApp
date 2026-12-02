@@ -12,8 +12,24 @@ public sealed class PostgresConnectionFactory
 
     public PostgresConnectionFactory(IConfiguration configuration)
     {
-        _connectionString = configuration.GetConnectionString("SupabasePostgres")
+        var rawConnectionString = configuration.GetConnectionString("SupabasePostgres")
             ?? throw new InvalidOperationException("Falta la cadena de conexión SupabasePostgres.");
+
+        var builder = new NpgsqlConnectionStringBuilder(rawConnectionString);
+
+        // Verificación real del certificado TLS de Supabase (evita ataques de intermediario).
+        // Descargar el certificado desde Supabase > Project Settings > Database > SSL Configuration
+        // y definir su ruta en la variable de entorno Postgres__RootCertificatePath (o en appsettings).
+        var rootCert = configuration["Postgres:RootCertificatePath"];
+        if (!string.IsNullOrWhiteSpace(rootCert))
+        {
+            if (!File.Exists(rootCert))
+                throw new FileNotFoundException($"No se encontró el certificado raíz de PostgreSQL: {rootCert}");
+            builder.SslMode = SslMode.VerifyFull;
+            builder.RootCertificate = rootCert;
+        }
+
+        _connectionString = builder.ConnectionString;
 
         var fastBuilder = new NpgsqlConnectionStringBuilder(_connectionString)
         {

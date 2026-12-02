@@ -1,8 +1,11 @@
+using System.Threading.RateLimiting;
 using Dapper;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Mvc;
 using VetClinic.Web.Configuration;
 using VetClinic.Web.Data;
 using VetClinic.Web.Middleware;
+using VetClinic.Web.Security;
 using VetClinic.Web.Services;
 
 DefaultTypeMap.MatchNamesWithUnderscores = true;
@@ -53,6 +56,27 @@ builder.Services.Configure<MongoDatabaseSettings>(
     builder.Configuration.GetSection(MongoDatabaseSettings.SectionName));
 
 builder.Services.AddSingleton<PostgresConnectionFactory>();
+builder.Services.AddSingleton<LoginProtection>();
+
+// Límite de intentos por IP para login y cambio de contraseña (anti fuerza bruta): 5 por minuto.
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (ctx, token) =>
+    {
+        ctx.HttpContext.Response.ContentType = "application/json; charset=utf-8";
+        await ctx.HttpContext.Response.WriteAsync(
+            "{\"error\":\"Demasiados intentos desde este equipo. Espere un minuto e intente de nuevo.\"}", token);
+    };
+    options.AddPolicy("login", http => RateLimitPartition.GetFixedWindowLimiter(
+        http.Connection.RemoteIpAddress?.ToString() ?? "desconocida",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+});
 builder.Services.AddSingleton<MongoContext>();
 builder.Services.AddSingleton<DatabaseInitializer>();
 
@@ -63,6 +87,7 @@ builder.Services.AddScoped<DoctorService>();
 builder.Services.AddScoped<MonitorService>();
 builder.Services.AddScoped<MigrationService>();
 builder.Services.AddScoped<BackupService>();
+builder.Services.AddScoped<RestoreService>();
 builder.Services.AddScoped<CatalogService>();
 builder.Services.AddScoped<QueryService>();
 builder.Services.AddHostedService<SessionCleanupBackgroundService>();
@@ -87,6 +112,29 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.UseMiddleware<GlobalExceptionMiddleware>();
+
+// Encabezados de seguridad del navegador (anti clickjacking, anti sniffing y CSP).
+app.Use(async (ctx, next) =>
+{
+    var h = ctx.Response.Headers;
+    h["X-Content-Type-Options"] = "nosniff";
+    h["X-Frame-Options"] = "DENY";
+    h["Referrer-Policy"] = "no-referrer";
+    h["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+    h["Content-Security-Policy"] =
+        "default-src 'self'; script-src 'self'; " +
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; " +
+        "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    await next();
+});
+
+if (!app.Environment.IsDevelopment())
+{
+    // En la nube (producción): forzar HTTPS y recordar al navegador que solo use HTTPS.
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
@@ -98,6 +146,7 @@ app.UseStaticFiles(new StaticFileOptions
     }
 });
 app.UseMiddleware<SessionAuthMiddleware>();
+app.UseRateLimiter();
 app.MapControllers();
 app.MapFallbackToFile("index.html");
 

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using VetClinic.Web.Models;
+using VetClinic.Web.Security;
 using VetClinic.Web.Services;
 
 namespace VetClinic.Web.Middleware;
@@ -14,7 +15,13 @@ public sealed class SessionAuthMiddleware
         _next = next;
     }
 
-    public async Task InvokeAsync(HttpContext context, AuthService authService)
+    // Rutas permitidas mientras el usuario tenga pendiente cambiar una contraseña de fábrica o débil.
+    private static readonly string[] AllowedWhilePasswordChangePending =
+    [
+        "/api/auth/me", "/api/auth/ping", "/api/auth/change-password", "/api/auth/logout", "/api/auth/timeout"
+    ];
+
+    public async Task InvokeAsync(HttpContext context, AuthService authService, LoginProtection protection)
     {
         var path = context.Request.Path.Value ?? string.Empty;
 
@@ -38,6 +45,22 @@ public sealed class SessionAuthMiddleware
         {
             await WriteUnauthorizedAsync(context, "Su sesión ha expirado o fue cerrada por un administrador.");
             return;
+        }
+
+        if (protection.MustChangePassword(session.UserId))
+        {
+            session.DebeCambiarPassword = true;
+            if (!AllowedWhilePasswordChangePending.Contains(path, StringComparer.OrdinalIgnoreCase))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json; charset=utf-8";
+                await context.Response.WriteAsync(JsonSerializer.Serialize(new
+                {
+                    error = "Debe cambiar su contraseña antes de continuar.",
+                    code = "CAMBIO_PASSWORD_REQUERIDO"
+                }));
+                return;
+            }
         }
 
         context.Items[SessionItemKey] = session;

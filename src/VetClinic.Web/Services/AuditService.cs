@@ -229,6 +229,11 @@ public sealed class AuditService
     private static string CsvEscape(string value)
     {
         var clean = value.Replace("\r", " ").Replace("\n", " ");
+        // Anti "CSV injection": Excel ejecuta como fórmula lo que empieza con = + - @ (o tab).
+        if (clean.Length > 0 && "=+-@\t".Contains(clean[0]) && !decimal.TryParse(clean, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out _))
+        {
+            clean = "'" + clean;
+        }
         if (clean.Contains(',') || clean.Contains('"'))
         {
             return $"\"{clean.Replace("\"", "\"\"")}\"";

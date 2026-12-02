@@ -216,7 +216,7 @@ async function renderAcceso(container, state) {
           </div>
           <div class="form-group">
             <label for="st-pass">${editing ? 'Nueva contraseña (opcional)' : 'Contraseña'}</label>
-            <input id="st-pass" class="input" type="password" ${editing ? '' : 'required'} minlength="6" />
+            <input id="st-pass" class="input" type="password" ${editing ? '' : 'required'} minlength="8" placeholder="8+ con mayúscula, minúscula, número y símbolo" />
           </div>
           <div class="form-group">
             <label for="st-rol">Rol</label>
@@ -648,9 +648,15 @@ async function renderRespaldo(container) {
   container.innerHTML = `
     <div class="page-head">
       <h2 class="page-title">Respaldo híbrido de bases de datos</h2>
-      <button id="btn-gen-backup" class="btn btn-primary btn-mobile-full">
-        ${icon('download')} Generar Backup
-      </button>
+      <div class="actions-row">
+        <button id="btn-restore-backup" class="btn btn-mobile-full">
+          ${icon('upload')} Restaurar Backup
+        </button>
+        <button id="btn-gen-backup" class="btn btn-primary btn-mobile-full">
+          ${icon('download')} Generar Backup
+        </button>
+      </div>
+      <input type="file" id="input-restore-backup" accept=".zip,application/zip" hidden>
     </div>
 
     <div class="alert alert-amber" style="margin-bottom:16px;">
@@ -697,6 +703,50 @@ async function renderRespaldo(container) {
       try {
         await api.download('/api/admin/backups/generate', 'POST', 'vetclinic-backup.zip');
         toast('Respaldo generado y descargado.');
+        await renderRespaldo(container);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+  });
+
+  const restoreBtn = container.querySelector('#btn-restore-backup');
+  const restoreInput = container.querySelector('#input-restore-backup');
+  restoreBtn.addEventListener('click', () => restoreInput.click());
+  restoreInput.addEventListener('change', async () => {
+    const file = restoreInput.files?.[0];
+    restoreInput.value = '';
+    if (!file) return;
+
+    const confirmed = await confirmModal({
+      title: 'Restaurar respaldo',
+      message: `Se reemplazarán los catálogos, citas, recetas, pagos y expedientes MongoDB con el contenido de "${file.name}". Los usuarios, sesiones y la auditoría se conservan. Esta acción no se puede deshacer. ¿Desea continuar?`,
+      confirmText: 'Sí, restaurar',
+      danger: true
+    });
+    if (!confirmed) return;
+
+    const confirmedAgain = await confirmModal({
+      title: 'Confirmación final',
+      message: 'Recomendación: genere un backup actual antes de restaurar. ¿Confirma que desea restaurar ahora?',
+      confirmText: 'Restaurar ahora',
+      danger: true
+    });
+    if (!confirmedAgain) return;
+
+    await withLock(restoreBtn, async () => {
+      try {
+        const fd = new FormData();
+        fd.append('archivo', file);
+        const r = await api.upload('/api/admin/backups/restore', fd);
+        const partes = [];
+        if (r.postgresRestaurado) partes.push(`PostgreSQL: ${r.filasSql} filas`);
+        if (r.mongoRestaurado) partes.push(`MongoDB: ${r.expedientesMongo} expedientes`);
+        let msg = `Respaldo restaurado (${partes.join(' · ')}).`;
+        if (r.usuariosRecreados > 0) {
+          msg += ` ${r.usuariosRecreados} usuario(s) se recrearon desactivados: reactívelos asignando nueva contraseña.`;
+        }
+        toast(msg);
         await renderRespaldo(container);
       } catch (err) {
         toast(err.message, 'error');
@@ -791,7 +841,7 @@ async function renderCatalogos(container, state, forceReload = false) {
         ${engineBadge}
       </div>
       <div class="actions-row">
-        <div style="position:relative;min-width:210px;">
+        <div style="position:relative;flex:1 1 200px;min-width:0;max-width:100%;">
           <input id="cat-search" class="input" type="search" placeholder="Buscar registro..." value="${escapeHtml(search)}" />
         </div>
         ${canCreate ? `

@@ -71,6 +71,22 @@ flowchart TD
 - En lugar de exponer un editor SQL abierto (riesgoso para usuarios no técnicos y vulnerable a errores), el módulo **Consultas** ofrece **accesos rápidos de 1 clic** y filtros visuales contextuales (fechas, doctor, especie, raza dependiente, sexo, estado, método de pago, medicamento, servicio y búsqueda por texto).
 - Las restricciones de acceso se validan estrictamente en el servidor según el rol (`Admin`: 6 dominios, `Recepcionista`: 3, `Doctor`: 3 forzando `veterinario_id = sesión actual`) y todas las consultas se construyen con `DynamicParameters` en PostgreSQL y filtros tipados en MongoDB Atlas.
 
+### 9. Endurecimiento de Seguridad (auditoría)
+- **Anti fuerza bruta en login:** límite de **5 intentos por minuto por IP** (`RateLimiter` de ASP.NET, responde `429`) y **bloqueo temporal de 5 minutos** de la cuenta tras 5 intentos fallidos seguidos (`Security/LoginProtection.cs`).
+- **Auditoría de intentos fallidos:** cada fallo se registra como `LOGIN_FALLIDO` (con IP) y cada bloqueo como `BLOQUEO_CUENTA`.
+- **Sin enumeración de usuarios:** si el correo no existe se verifica igualmente un hash señuelo con BCrypt, de modo que el tiempo de respuesta no revela qué correos están registrados.
+- **Política de contraseñas:** mínimo 8 caracteres con mayúscula, minúscula, número y símbolo; prohibidas las contraseñas de fábrica (`Security/PasswordPolicy.cs`).
+- **Cambio obligatorio de contraseñas de fábrica o débiles:** quien inicia sesión con `Admin123!`, `Recep123!`, `Doctor123!` o una contraseña que no cumple la política debe cambiarla (`POST /api/auth/change-password`); mientras tanto el servidor responde `403 CAMBIO_PASSWORD_REQUERIDO` en el resto de la API.
+- **Encabezados de seguridad:** `Content-Security-Policy`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy` y `Permissions-Policy`; en producción además `HSTS` y redirección a HTTPS.
+- **TLS verificado con Supabase (opcional):** si se define `Postgres__RootCertificatePath` con el certificado descargado de Supabase (*Project Settings → Database → SSL Configuration*), la conexión usa `SslMode=VerifyFull` en lugar de confiar en cualquier certificado.
+- **Exportación CSV segura:** las celdas que empiezan con `=`, `+`, `-` o `@` se neutralizan para evitar *CSV injection* en Excel.
+
+### 10. Restauración de Respaldos (`RestoreService`)
+- Botón **Restaurar Backup** en el módulo *Respaldo* (doble confirmación) que recibe el `.zip` generado por el propio sistema (máx. 50 MB, lectura en memoria sin extraer a disco).
+- **PostgreSQL:** reemplaza catálogos y operación clínica (especies, razas, dueños, mascotas, veterinarios, especialidades, medicamentos, servicios, citas, recetas, servicios aplicados y pagos) en **una sola transacción** (todo o nada) y reajusta las secuencias `SERIAL`.
+- **Se conservan** usuarios, sesiones, `auditoria` e `historial_backups` (la bitácora nunca se borra). Los usuarios del respaldo que ya no existan se recrean **desactivados** con contraseña aleatoria, ya que el `.zip` no guarda `password_hash`; el Admin los reactiva asignándoles nueva contraseña.
+- **MongoDB:** reemplaza `expedientes_clinicos`; `auditoria_logs` no se sobrescribe. La acción queda registrada como `RESTORE` en auditoría.
+
 ---
 
 ## Estructura del Proyecto
@@ -113,9 +129,13 @@ Base2000/
         │   ├── MonitorService.cs
         │   ├── MigrationService.cs
         │   ├── BackupService.cs
+        │   ├── RestoreService.cs      # Restauración del respaldo .zip (PostgreSQL + MongoDB)
         │   ├── CatalogService.cs
         │   ├── QueryService.cs
         │   └── SessionCleanupBackgroundService.cs
+        ├── Security/
+        │   ├── LoginProtection.cs     # Bloqueo por intentos fallidos y cambio obligatorio de contraseña
+        │   └── PasswordPolicy.cs      # Política de contraseñas seguras
         ├── Middleware/
         │   ├── ForbiddenAccessException.cs
         │   ├── GlobalExceptionMiddleware.cs
@@ -216,6 +236,8 @@ Al iniciar por primera vez, `DatabaseInitializer` verifica de forma idempotente:
 | **Recepcionista** | `recepcion@vetclinic.local` | `Recep123!` |
 | **Doctor (Dra. Sofía Martínez)** | `sofia.martinez@vetclinic.local` | `Doctor123!` |
 | **Doctor (Dr. Alejandro Ruiz)** | `alejandro.ruiz@vetclinic.local` | `Doctor123!` |
+
+> Al entrar con estas contraseñas de fábrica el sistema obliga a cambiarlas antes de continuar.
 
 ---
 

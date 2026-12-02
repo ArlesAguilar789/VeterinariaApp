@@ -180,6 +180,28 @@ public sealed class AdminController : ControllerBase
         return File(bytes, "application/zip", fileName);
     }
 
+    [HttpPost("backups/restore")]
+    [RequestSizeLimit(RestoreService.MaxZipBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = RestoreService.MaxZipBytes)]
+    public async Task<ActionResult<RestoreResultDto>> RestoreBackup(
+        IFormFile? archivo,
+        [FromServices] RestoreService restore,
+        CancellationToken ct)
+    {
+        var actor = HttpContext.RequireRole("Admin");
+        if (archivo is null || archivo.Length == 0)
+        {
+            throw new ArgumentException("Seleccione un archivo .zip de respaldo.");
+        }
+        if (!archivo.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Solo se aceptan respaldos en formato .zip.");
+        }
+
+        await using var stream = archivo.OpenReadStream();
+        return Ok(await restore.RestoreAsync(stream, archivo.FileName, actor, ct));
+    }
+
     [HttpGet("catalogs")]
     public async Task<ActionResult<AdminCatalogSnapshotDto>> GetCatalogs(CancellationToken ct)
     {
